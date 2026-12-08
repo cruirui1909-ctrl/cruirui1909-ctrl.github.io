@@ -17,7 +17,7 @@ window.CloudSound = (() => {
     {name:'双鱼 · 夜虫、微风与双湾水声',layers:[['water',.16],['surf',.11],['breeze',.09]],insects:.65,drops:3.0}
   ];
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-  const interactionGaps={bubble:0,ripple:.30,halo:.65,brush:.24,pulse:.18,travel:.30,uiHover:.12,uiClick:.07};
+  const interactionGaps={bubble:0,ripple:.30,halo:.65,brush:.24,pulse:.18,travel:.30,uiHover:.12,uiClick:.07,catMeow:.85,dogBark:.85,birdChirp:.65,fishChime:.70,flashlightClick:.15,footstep:.28};
   function create(context,output,onCue,onForeground){
     const rate=context.sampleRate,master=context.createGain(),compressor=context.createDynamicsCompressor(),analyser=context.createAnalyser();
     compressor.threshold.value=-15;compressor.knee.value=12;compressor.ratio.value=4;compressor.attack.value=.004;compressor.release.value=.18;
@@ -105,7 +105,7 @@ window.CloudSound = (() => {
       const key=name==='ripple'||name==='pulse'&&surface==='water'?'water':name,gap=key==='water'?.55:key==='thunder'?2.8:interactionGaps[name],g=name in interactionGaps?gestures:name==='ratchet'||name==='roll'?mechanism:current;if(!g||g.retired)return;
       if(gap&&when-(lastEvents[key]??-100)<gap)return;
       lastEvents[key]=when;events[name]=(events[name]||0)+1;
-      if(onCue&&(key==='bubble'||key==='water'||key==='thunder')){onCue(key);return;}
+      if(onCue&&(key==='bubble'||key==='water'||key==='thunder')&&onCue(key))return;
       onForeground?.(name);
       const power=clamp(strength,0,1)*clamp(1/(1+depth*.012),.4,1),note=440*2**([0,2,4,7,9][index%5]/12);
       if(name==='ratchet'){noise(2350,1.3,.23,when,.037,0,g);tone(1050,530,.027,when,.035,0,g,'triangle');}
@@ -135,6 +135,30 @@ window.CloudSound = (() => {
       }else if(name==='travel')noise(730,.48,.085*power,when,.45,pan,g,.055);
       else if(name==='uiHover')tone(1320,1450,.024,when,.085,pan,g);
       else if(name==='uiClick'){tone(880,660,.045,when,.13,pan,g);noise(2300,.9,.035,when,.055,pan,g);}
+      else if(name==='catMeow'){
+        tone(640,860,.042*power,when,.16,pan,g,'triangle');
+        tone(850,520,.038*power,when+.14,.28,pan,g,'sine');
+        tone(170,155,.018*power,when+.08,.30,pan,g,'sine');
+      }else if(name==='dogBark'){
+        tone(390,520,.048*power,when,.075,pan,g,'triangle');
+        tone(500,275,.040*power,when+.07,.10,pan,g,'triangle');
+        noise(1150,1.2,.045*power,when,.09,pan,g);
+        tone(410,300,.034*power,when+.21,.11,pan,g,'triangle');
+      }else if(name==='birdChirp'){
+        tone(2250,3150,.032*power,when,.085,pan,g,'sine');
+        tone(2950,2350,.028*power,when+.10,.095,pan,g,'sine');
+        tone(2550,3320,.026*power,when+.21,.11,pan,g,'sine');
+      }else if(name==='fishChime'){
+        tone(880,1320,.028*power,when,.26,pan,g,'sine');
+        tone(1320,1760,.022*power,when+.07,.32,pan*.7,g,'sine');
+        noise(3200,.8,.020*power,when,.14,pan,g);
+      }else if(name==='flashlightClick'){
+        noise(2600,1.6,.075,when,.028,0,g);
+        tone(960,420,.036,when,.038,0,g,'triangle');
+      }else if(name==='footstep'){
+        const f=surface==='water'?520:surface==='snow'?2400:surface==='sand'?1450:1900;
+        noise(f,.85,.026*power,when,.085,pan*.3,g,.012,true);
+      }
     }
     function leave(){
       inputInside=false;inputSpeed=0;lastInput=-100;cameraMotion=0;cameraMoving=false;

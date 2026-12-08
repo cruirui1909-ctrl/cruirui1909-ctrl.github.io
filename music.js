@@ -11,7 +11,7 @@ window.CloudMusic = (() => {
     const base=[0,0],cueBanks=new Map(),cueEvents={},cueHistory=[];
     let duck=1,duckUntil=0,duckLevel=1,mixAnimation=0,cueError=null,lastMix=0;
     for(const [name,file,count] of [['bubble','bubble.wav',3],['water','water.wav',3],['thunder','thunder.wav',2],...Array.from({length:22},(_,i)=>['piano-'+(48+i),'piano/'+(48+i)+'.mp3',1])]){
-      cueBanks.set(name,Array.from({length:count},()=>{const p=new Audio('assets/sounds/'+file+'?v=clouds-v26-20261102');p.preload='auto';return p;}));
+      cueBanks.set(name,Array.from({length:count},()=>{const p=new Audio('assets/sounds/'+file+'?v=clouds-v28-20261208');p.preload='auto';return p;}));
     }
     function applyVolume(){players.forEach((p,i)=>{p.volume=Math.max(0,Math.min(1,base[i]*duck));});}
     function updateRain(){
@@ -67,9 +67,9 @@ window.CloudMusic = (() => {
         pending=false;notify();
         fade(players.map((_,i)=>i===next?level:0),1.8,()=>{players[1-next].pause();});
       }catch(e){
-        if(ticket!==generation)return;
+        if(ticket!==generation||e.name==='AbortError')return;
         if(e.name==='NotAllowedError'){pending=true;error=null;updateRain();notify();return;}
-        error=e.name+': '+e.message;enabled=false;players.forEach((p,i)=>{p.pause();base[i]=0;});for(const bank of cueBanks.values())for(const p of bank)p.pause();updateRain();applyVolume();notify();onError?.(error);
+        error=e.name+': '+e.message;pending=true;updateRain();applyVolume();notify();
       }
     }
     return {
@@ -89,13 +89,13 @@ window.CloudMusic = (() => {
       resume(){if(enabled&&pending)return start();},
       duckFor,
       playCue(name){
-        if(!enabled||pending)return false;const bank=cueBanks.get(name);if(!bank)return false;
+        if(!enabled)return false;const bank=cueBanks.get(name);if(!bank)return false;
         const p=bank.find(p=>p.paused||p.ended)||bank.reduce((a,b)=>a.currentTime>b.currentTime?a:b);
         const active=[...cueBanks.values()].flat().filter(active=>!active.paused&&!active.ended&&active!==p);
         if(active.length>=8)active.sort((a,b)=>Number(a.dataset.started)-Number(b.dataset.started))[0].pause();
         p.pause();p.currentTime=0;p.dataset.level=String(name==='bubble'?.95:name==='water'?.88:name==='thunder'?.82:.78);p.dataset.started=String(performance.now());p.muted=false;
         cueEvents[name]=(cueEvents[name]||0)+1;cueHistory.push(name);if(cueHistory.length>16)cueHistory.shift();
-        const played=p.play();balanceCues();played?.catch(e=>{if(e.name==='AbortError'||!enabled)return;cueError=name+': '+e.name;onError?.('音效暂未播放，请再次点击声音开关');});
+        const played=p.play();balanceCues();played?.catch(e=>{if(e.name==='AbortError'||!enabled)return;cueError=name+': '+e.name;});
         duckFor(name);return true;
       },
       stats(){return {enabled,pending,scene,track:tracks[scene],error,duck,rain:{playing:!rain.paused,currentTime:rain.currentTime,volume:rain.volume,loop:rain.loop,readyState:rain.readyState,error:rainError||rain.error?.code||null},cues:{error:cueError,events:{...cueEvents},history:cueHistory.slice(),players:[...cueBanks].flatMap(([name,bank])=>bank.filter(p=>!p.paused||p.currentTime>0).map(p=>({name,playing:!p.paused,currentTime:p.currentTime,duration:Number.isFinite(p.duration)?p.duration:null,volume:p.volume,readyState:p.readyState,error:p.error?.code||null})))},players:players.map(p=>({scene:Number(p.dataset.scene??-1),playing:!p.paused,currentTime:p.currentTime,duration:Number.isFinite(p.duration)?p.duration:null,volume:p.volume,readyState:p.readyState,ended:p.ended,loop:p.loop,error:p.error?.code||null}))};}

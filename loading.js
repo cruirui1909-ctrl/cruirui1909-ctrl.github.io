@@ -35,7 +35,7 @@
   window.CloudLoading={set,paint,finish,fail};
   function script(src,exportName){
     return new Promise((resolve,reject)=>{
-      const element=document.createElement('script');element.src=src+'?v=clouds-v26-20261102';
+      const element=document.createElement('script');element.src=src+'?v=clouds-v28-20261208';
       element.onload=()=>exportName&&!window[exportName]?reject(new Error('资源未能准备：'+src)):resolve();
       element.onerror=()=>reject(new Error('资源未能载入：'+src));document.body.append(element);
     });
@@ -44,14 +44,17 @@
     await paint();
     for(const [src,name,value,label] of [
       ['vendor/three.min.js','THREE',10,'推开星馆的大门'],
-      ['art-data.js','ART_DATA',32,'收集十二场天气'],
-      ['bubbles.js','CloudBubbles',36,'轻轻吹起气泡'],
-      ['optics.js','CloudOptics',43,'唤醒水面上的光'],
+      ['art-data.js','ART_DATA',30,'收集十二场天气'],
+      ['bubbles.js','CloudBubbles',34,'轻轻吹起气泡'],
+      ['optics.js','CloudOptics',41,'唤醒水面上的光'],
+      ['flashlight.js','CloudFlashlight',47,'点亮掌中的手电筒'],
       ['hall.js','CloudHall',53,'搭起夕阳下的琴廊'],
-      ['worlds.js','ZodiacWorlds',61,'铺开十二片梦境'],
-      ['music-catalog.js','PIANO_TRACKS',63,'翻开古老的琴谱'],
-      ['music.js','CloudMusic',67,'让钢琴醒来'],
-      ['sounds.js','CloudSound',70,'留住风与水的声音']
+      ['cottages.js','ZodiacCottages',56,'点亮十二座治愈小屋'],
+      ['creatures.js','ZodiacCreatures',59,'唤醒十二境的小生灵'],
+      ['worlds.js','ZodiacWorlds',64,'铺开十二座三维画境'],
+      ['music-catalog.js','PIANO_TRACKS',66,'翻开古老的琴谱'],
+      ['music.js','CloudMusic',68,'让钢琴醒来'],
+      ['sounds.js','CloudSound',71,'留住风与水的声音']
     ]){await script(src,name);set(value,label);await paint();}
     await script('app.js');
   })().catch(fail);

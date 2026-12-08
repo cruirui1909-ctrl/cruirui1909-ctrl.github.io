@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#092e3b">
   <link rel="canonical" href="https://changrui.online/">
-  <meta name="description" content="云彩没有尾巴 · 十二场风。沿着水与光，开启十二星座的互动天气。">
+  <meta name="description" content="云彩没有尾巴 · 十二场风。沿着水与光，开启十二星座的三维互动画境与治愈小屋。">
   <title>云彩没有尾巴 · 十二场风</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=clouds-v26-20261102">
+  <link rel="stylesheet" href="style.css?v=clouds-v28-20261208">
 </head>
 <body>
   <main id="experience" aria-label="云彩没有尾巴，互动星座扭蛋馆" aria-busy="true">
-    <canvas id="scene" tabindex="0" aria-label="夕阳琴廊。声音默认开启，浏览器限制自动播放时首次点击或按键自动开始。鼠标碰到黑白琴柱，发出清亮风铃音，对应的哥特风格音名字符微亮。滚轮向前推走近扭蛋机，向后拉退回，按住空格转动旋钮，点击落下的扭蛋。星景中移动鼠标点亮白昼，滚轮穿行。"></canvas>
+    <canvas id="scene" tabindex="0" aria-label="夕阳琴廊与十二座三维星座画境。声音默认开启，鼠标碰到黑白琴柱可弹奏风铃。进入星景后可用 WASD 或方向键前后左右漫步，移动鼠标操控第一视角手电筒与白昼光圈，按 F 开关手电筒，拖拽或 Q/E 环顾四周，走近小猫、小狗、小鸟与空中漂游的金鱼触发互动。"></canvas>
     <div class="veil" aria-hidden="true"></div>
     <header class="masthead">
       <a class="brand" href="#" id="brand-home" aria-label="回到光厅">
@@ -22,7 +22,6 @@
       <nav aria-label="体验选项">
         <button id="sound" class="text-button" aria-label="关闭音乐与音效" aria-pressed="true"><span class="sound-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="sound-label">声音开启</span></button>
         <button id="atlas-button" class="text-button">星景集 <span id="collection-count">00 / 12</span></button>
-        <a class="text-button wallpaper-link" id="wallpaper-download" href="downloads.html" title="抽到的星景才能下载">桌面壁纸 ↗</a>
         <button id="back" class="text-button" hidden>← 回到光厅</button>
         <button id="help-button" class="round-button" aria-label="操作说明">?</button>
       </nav>
@@ -37,15 +36,34 @@
     <section id="world-title" class="world-title" hidden aria-live="polite">
       <p class="eyebrow" id="world-sign"></p>
       <h1 id="world-name"></h1>
-      <p id="world-description"></p>
     </section>
     <button id="knob-hint" class="scene-hint" hidden aria-label="按住转动旋钮"><span class="keycap">SPACE</span><span id="knob-copy">按住，转动旋钮</span><span class="turn-meter"><i id="turn-meter-fill"></i></span><small id="angle">0° / 180°</small></button>
     <button id="capsule-hint" class="capsule-hint" hidden>打开这颗梦 <span aria-hidden="true">↗</span></button>
+    <button id="creature-prompt" class="creature-prompt" hidden type="button">
+      <span class="cp-dot" id="cp-dot" aria-hidden="true"></span>
+      <span class="cp-body"><strong id="cp-name"></strong><small id="cp-action"></small></span>
+    </button>
+    <aside id="creature-guide" class="creature-guide" hidden aria-label="本境生灵互动提示">
+      <div class="cg-head">
+        <span class="cg-title">本境生灵 · 互动提示</span>
+        <button id="creature-guide-toggle" class="cg-toggle" type="button" aria-expanded="true" aria-label="收起或展开生灵提示">−</button>
+      </div>
+      <ul id="creature-guide-list" class="cg-list"></ul>
+    </aside>
     <footer class="footnote">
       <div class="location"><span class="location-dot"></span><span id="place">光与水的回廊</span><small id="place-sub">THE HALL OF POSSIBILITIES</small><small id="music-track" hidden></small></div>
       <div class="instruction" id="instruction"><span class="scroll-icon" aria-hidden="true"></span><span id="instruction-text">滚轮向前推 · 琴柱可弹奏</span></div>
       <div class="journey" id="journey"><span id="distance-label">远景</span><div><i id="distance-fill"></i></div><span id="distance-end">近景</span></div>
+      <canvas id="world-radar" class="world-radar" width="116" height="116" hidden aria-label="画境空间位置与边界示意"></canvas>
     </footer>
+    <div id="touch-pad" class="touch-pad" hidden aria-label="触屏方向移动">
+      <button type="button" data-dir="forward" aria-label="向前">↑</button>
+      <div class="touch-pad-row">
+        <button type="button" data-dir="left" aria-label="向左">←</button>
+        <button type="button" data-dir="backward" aria-label="向后">↓</button>
+        <button type="button" data-dir="right" aria-label="向右">→</button>
+      </div>
+    </div>
     <div id="announcement" class="announcement" role="status" aria-live="polite"></div>
     <div id="passage" class="passage" aria-hidden="true"></div>
     <div id="loading" class="loading" aria-label="正在准备互动星馆">
@@ -78,10 +96,10 @@
     <section id="error" class="error" hidden role="alert"><h1>光厅暂时没有亮起</h1><p id="error-message"></p><button onclick="location.reload()">重新进入</button></section>
     <dialog id="help" class="modal help-modal">
       <button class="close-modal" aria-label="关闭">×</button><p class="eyebrow">A LITTLE GUIDE</p><h2>慢一点，风景会回应你。</h2>
-      <p>声音默认开启，浏览器允许时会自动播放；若受到自动播放限制，首次点击画面或按键后便会开始，无需再点声音开关。鼠标碰到回廊中的黑白琴柱，会奏出清亮的高音风铃，柱面对应的哥特风格音名字符平时微微发光，触碰时稍亮；22 根琴柱各有自己的音高，停留时不连续敲响，离开再碰可以再次弹奏。滚轮向前推（向上滚）走近，向后拉（向下滚）退回；触屏上向上轻滑，也可以向前。</p><p>最近处，按住空格或屏幕上的提示，转动旋钮。转满半圈，一颗随机的星座扭蛋会落下。开启声音后，可以听到齿轮、蛋仓滚动、落蛋与开壳的声音。</p><p>碰一碰空中的气泡，看它散成细小的水珠，听见薄膜破裂的短响；拨动水面，听见波纹荡开的水声。风铃琴柱、气泡、水纹、机械与粒子效果音响起时，背景钢琴会轻柔减弱并保持底声，随后自然恢复。光点、草叶与粒子用清脆短音回应；点击泛光、滚轮穿行和按钮也有轻柔反馈，停住后移动声自然消退。</p><p>点击扭蛋，或按 Enter，打开它，进入属于你的天气。星景光圈外是夜晚，移动鼠标或手指，周围就会亮起一片白昼；停住时白昼仍在，移开后缓缓回到夜色。滚轮向前推（向上滚），穿过花草、云光与粒子；向后拉（向下滚）可以退回。移动鼠标拨动笔触，点击地景会泛起光纹。按 Esc 或「回到光厅」，再遇见另一场风。</p><p>右上角声音按钮统一控制所有声音。每个星景都有自己的钢琴曲与季节环境音：春鸟、夏蝉、秋叶、冬风，以及雨声与海潮。在「雷雨回湾」，碰到闪电枝杈附近的微光粒子，它们会闪烁并响起雷声；停留时不会连续打雷。白昼光圈会轻柔改变鸟鸣与夜虫的强弱。切换场景时声音自然交接，左下角显示当前曲目；主动静音后，点击画面不会自行开启，需再次点击声音按钮。</p>
+      <p>声音默认开启，浏览器允许时会自动播放；若受到自动播放限制，首次点击画面或按键后便会开始，无需再点声音开关。鼠标碰到回廊中的黑白琴柱，会奏出清亮的高音风铃，柱面对应的哥特风格音名字符平时微微发光，触碰时稍亮；22 根琴柱各有自己的音高，停留时不连续敲响，离开再碰可以再次弹奏。滚轮向前推（向上滚）走近，向后拉（向下滚）退回；触屏上向上轻滑，也可以向前。</p><p>最近处，按住空格或屏幕上的提示，转动旋钮。转满半圈，一颗随机的星座扭蛋会落下。开启声音后，可以听到齿轮、蛋仓滚动、落蛋与开壳的声音。</p><p>碰一碰空中的气泡，看它散成细小的水珠，听见薄膜破裂的短响；拨动水面，听见波纹荡开的水声。风铃琴柱、气泡、水纹、机械与粒子效果音响起时，背景钢琴会轻柔减弱并保持底声，随后自然恢复。光点、草叶与粒子用清脆短音回应；点击泛光、滚轮穿行和按钮也有轻柔反馈，停住后移动声自然消退。</p><p>点击扭蛋，或按 Enter，打开它，进入属于你的三维星座画境。十二座星景均为可自由漫步的 360° 三维空间：按 <strong>W / A / S / D</strong> 或 <strong>方向键</strong> 以第一视角前后左右移动，滚轮也可轻缓前进或后退，拖拽画面或按 <strong>Q / E</strong> 可环顾四周；画境四周划定了柔和的防穿帮边界，临近边缘时会有微光风幕轻柔提示。</p><p>屏幕右下角是你手持的第一视角手电筒，移动鼠标即可转动手电筒并将白昼光圈照向任意位置，按 <strong>F</strong> 可开关手电筒。每座星景还建有一座与星座相呼应的粉彩多层治愈小屋（右下角雷达以金色小屋图标标示），敞开的双门可直接步入，室内配有书柜、治愈小床、柔软沙发、微风褶皱窗帘与暖光浮尘。每座星景中还生活着不同品种的四种三维生灵：在草坡与岸边来回奔跑的小猫与小狗（走近时它们会摇尾、坐下招手、撒欢互动，手电筒照到地面时小猫还会好奇追光）、在空中盘旋的小鸟（走近后会轻巧降落到你身旁的地面蹦跳啁啾，走远后重新起飞），以及在天空中悠然漂游的金鱼（手电筒照亮或点击它们会游近摆尾并洒下星光泡泡）。点击任意小动物可近距离互动，点击地景会泛起光纹。按 Esc 或「回到光厅」，再遇见另一场风。</p><p>右上角声音按钮统一控制所有声音。每个星景都有自己的钢琴曲与季节环境音：春鸟、夏蝉、秋叶、冬风，以及雨声与海潮。在「雷雨回湾」，碰到闪电枝杈附近的微光粒子，它们会闪烁并响起雷声；停留时不会连续打雷。白昼光圈会轻柔改变鸟鸣与夜虫的强弱。切换场景时声音自然交接，左下角显示当前曲目；主动静音后，点击画面不会自行开启，需再次点击声音按钮。</p>
     </dialog>
     <dialog id="atlas" class="modal atlas-modal"><button class="close-modal" aria-label="关闭">×</button><p class="eyebrow">YOUR LITTLE CONSTELLATION</p><h2>收集过的天气</h2><p class="atlas-intro">每颗扭蛋都是一次偶遇。点亮的星景，可以再去一次。</p><div id="atlas-grid" class="atlas-grid"></div></dialog>
   </main>
-  <script src="loading.js?v=clouds-v26-20261102"></script>
+  <script src="loading.js?v=clouds-v28-20261208"></script>
 </body>
 </html>
