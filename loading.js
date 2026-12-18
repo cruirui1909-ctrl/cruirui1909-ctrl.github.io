@@ -35,7 +35,7 @@
   window.CloudLoading={set,paint,finish,fail};
   function script(src,exportName){
     return new Promise((resolve,reject)=>{
-      const element=document.createElement('script');element.src=src+'?v=clouds-v28-20261208';
+      const element=document.createElement('script');element.src=src+'?v=clouds-v29-20261218';
       element.onload=()=>exportName&&!window[exportName]?reject(new Error('资源未能准备：'+src)):resolve();
       element.onerror=()=>reject(new Error('资源未能载入：'+src));document.body.append(element);
     });
@@ -51,7 +51,8 @@
       ['hall.js','CloudHall',53,'搭起夕阳下的琴廊'],
       ['cottages.js','ZodiacCottages',56,'点亮十二座治愈小屋'],
       ['creatures.js','ZodiacCreatures',59,'唤醒十二境的小生灵'],
-      ['worlds.js','ZodiacWorlds',64,'铺开十二座三维画境'],
+      ['flora.js','ZodiacFlora',62,'栽下十二季的花木'],
+      ['worlds.js','ZodiacWorlds',65,'铺开十二座三维画境'],
       ['music-catalog.js','PIANO_TRACKS',66,'翻开古老的琴谱'],
       ['music.js','CloudMusic',68,'让钢琴醒来'],
       ['sounds.js','CloudSound',71,'留住风与水的声音']

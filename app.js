@@ -631,7 +631,7 @@
   }
 
   try {
-    if (!T || !window.ART_DATA || !window.CloudHall || !window.ZodiacWorlds || !window.CloudFlashlight || !window.ZodiacCottages || !window.ZodiacCreatures || !window.CloudMusic || !window.CloudSound || !window.PIANO_TRACKS) {
+    if (!T || !window.ART_DATA || !window.CloudHall || !window.ZodiacWorlds || !window.CloudFlashlight || !window.ZodiacCottages || !window.ZodiacCreatures || !window.ZodiacFlora || !window.CloudMusic || !window.CloudSound || !window.PIANO_TRACKS) {
       throw new Error('网页资源缺失，请保留整个文件夹');
     }
     CloudLoading.set(74, '为光与水留一片空间'); await CloudLoading.paint();

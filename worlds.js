@@ -1286,8 +1286,11 @@ window.ZodiacWorlds = (() => {
       scene.add(cloudGroup);
       return cloudGroup;
     })() : null;
-    const plants = makePlants(index, uniforms, source, cottage); scene.add(plants);
-    const landmarks = makeLandmarks(index, cfg, source, cottage); scene.add(landmarks);
+    const flora = window.ZodiacFlora ? ZodiacFlora.create(index, {
+      uniforms, source, cfg, cottage, terrainHeight, surfaceHeight, wetScenes
+    }) : null;
+    const plants = flora ? flora.plantsGroup : makePlants(index, uniforms, source, cottage); scene.add(plants);
+    const landmarks = flora ? flora.landmarksGroup : makeLandmarks(index, cfg, source, cottage); scene.add(landmarks);
     const boundaryVeil = makeBoundaryVeil(index, cfg.bounds, uniforms); scene.add(boundaryVeil);
     const weather = weatherParticles(index, uniforms); scene.add(weather);
     const rings = makeRings(scene, uniforms); let lastRing = 0;
@@ -1571,6 +1574,7 @@ window.ZodiacWorlds = (() => {
         clouds3D.material.uniforms.uFlash.value = uniforms.uFlash.value;
 
         if (cottage) cottage.update(time, dt);
+        if (flora) flora.update(time, dt);
         if (heroCumulus) heroCumulus.position.y = 11.5 + Math.sin(time * 0.16 + index) * 0.45;
         if (creatures) creatures.update(dt, time, player.pos, playerForward, flashTarget, flashStrength);
 
@@ -1595,6 +1599,7 @@ window.ZodiacWorlds = (() => {
       dispose() {
         cottage?.dispose();
         creatures?.dispose();
+        flora?.dispose();
         source.skyFieldTex?.dispose();
         scene.traverse(o => {
           if (o.geometry) o.geometry.dispose();
@@ -1611,6 +1616,7 @@ window.ZodiacWorlds = (() => {
           terrainVertices: terrain[0].geometry.attributes.position.count,
           water: terrain.some(o => o.name === 'three-dimensional-water'),
           plantInstances: plants.children.reduce((sum, o) => sum + (o.count || 0), 0),
+          flora: flora ? flora.stats() : null,
           nightStars: nightStars.geometry.attributes.position.count,
           effects: def.effects.slice(), time: uniforms.uTime.value, hover: uniforms.uHover.value,
           weatherParticles: weather.geometry.attributes.position.count,
