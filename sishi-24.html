@@ -7025,156 +7025,6 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
 
 </script>
   <script>
-/* 空气透视和临水流岚。主相机和倒影使用同一片世界空间，水下仍交给 river.js。 */
-(function(S,T){
-  'use strict';
-  // 起雾位置以景物到镜头的实际距离决定，保留前景朱砂、木纹与绢灯的明暗。
-  S.airGLSL=`
-    vec3 distanceMist(vec3 paint, vec3 point, float distanceEye, float strength){
-      float d=distanceEye;
-      float local=smoothstep(2.8,12.0,d);
-      float middle=smoothstep(10.0,35.0,d);
-      float farAir=smoothstep(32.0,88.0,d);
-      float dusk=smoothstep(.15,.44,uNight)*(1.0-smoothstep(.44,.78,uNight));
-      float daylight=1.0-smoothstep(.28,.93,uNight);
-      float moisture=.45+.55*smoothstep(.03,.48,uMist);
-      float above=smoothstep(-.16,.04,point.y);
-      float viewAir=max(uClipWater,smoothstep(-.16,.12,cameraPosition.y));
-      float k=above*viewAir*moisture*strength;
-      // 雾脚随山腰起伏，背光的远峰与较低的林冠分开染色。
-      float sway=sin(dot(point.xz,vec2(.165,.096))-.118*uTime);
-      float bend=sin(dot(point.xz,vec2(-.065,.115))+.063*uTime+sway*.6);
-      float foot=1.0-smoothstep(.3,5.1+middle*5.6,abs(point.y-.9-middle*(1.6+1.23*bend)));
-      float belt=foot*(.6+.24*bend+.16*sway);
-      float veil=.031*local+.063*middle+.087*farAir+(.055*local+.064*middle)*belt;
-      float lum=dot(paint,vec3(.257,.642,.101));
-      float preserve=smoothstep(.61,1.03,lum);
-      float thin=k*(1.0-.64*preserve)*(.76+.24*daylight);
-      float loss=.022*local+.086*middle+.106*farAir;
-      paint=mix(paint,vec3(lum),loss*thin);
-      vec3 pale=mix(vec3(.9,.93,.875),uTermHorizon,.27);
-      pale=mix(pale,vec3(.77,.865,.905),farAir*.58+uSnow*.35);
-      pale=mix(pale,vec3(1.0,.796,.615),.37*dusk);
-      vec3 fog=mix(mix(vec3(.215,.335,.45),uFogColor,.35),pale,daylight);
-      return mix(paint,fog,veil*thin);
-    }
-  `;
-
-  // 烘一张平铺的多尺度噪声小图。漂移和散开的速度分开控制，雾丝贴岸运动。
-  function vaporNoise(){
-    const n=128, r=S.mulberry32(9716), pixels=new Uint8Array(n*n*4);
-    const field=new Float32Array(n*n);
-    for(let period=4;period<=64;period*=2){
-      const data=Float32Array.from({length:period*period},r);
-      const sample=(x,y)=>data[(y%period)*period+x%period];
-      const blend=(a,b,t)=>a+(b-a)*t*t*(3-2*t);
-      const gain=.48*Math.pow(4/period,.82);
-      for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-        const a=x*period/n,b=y*period/n,i=Math.floor(a),j=Math.floor(b);
-        field[y*n+x]+=gain*blend(blend(sample(i,j),sample(i+1,j),a-i),
-          blend(sample(i,j+1),sample(i+1,j+1),a-i),b-j);
-      }
-    }
-    for(let i=0;i<n*n;i++){
-      const v=Math.min(255,Math.max(0,128+360*(field[i]-.52)));
-      pixels[4*i]=pixels[4*i+1]=pixels[4*i+2]=v;pixels[4*i+3]=255;
-    }
-    const map=new T.DataTexture(pixels,n,n,T.RGBAFormat);
-    map.wrapS=map.wrapT=T.RepeatWrapping;map.magFilter=T.LinearFilter;
-    map.minFilter=T.LinearMipmapLinearFilter;map.generateMipmaps=true;map.needsUpdate=true;
-    return map;
-  }
-  S.installRiverMist=function(world){
-    const rnd=S.mulberry32(9750),geo=new T.InstancedBufferGeometry();
-    const quad=new T.PlaneGeometry(1,1);
-    geo.index=quad.index;geo.setAttribute('position',quad.attributes.position);
-    const roots=[],size=[];
-    // 近水汽、隔岸岚、山间云，沿实际水道错开。镜头进入雾带时淡出，避免近裁切。
-    for(const [count,level] of [[96,0],[82,1],[48,2]]){
-      for(let i=0;i<count;i++){
-        const t=(i+rnd()*.59)/count;
-        const p=world.pathCurve.getPointAt(t),v=world.pathCurve.getTangentAt(t);
-        const side=i%2?1:-1;
-        const dx=side*([2.7,9.0,17.0][level]+rnd()*[4.9,9.6,19.0][level]);
-        const y=[.53,2.05,6.34][level]+rnd()*[.82,3.4,7.7][level];
-        const w=[12,22,40][level]*(.8+.68*rnd());
-        roots.push(p.x-v.z*dx,y,p.z+v.x*dx,rnd()*76);
-        size.push(w,w*(.098+.068*rnd()),level);
-      }
-    }
-    geo.setAttribute('bank',new T.InstancedBufferAttribute(new Float32Array(roots),4));
-    geo.setAttribute('extent',new T.InstancedBufferAttribute(new Float32Array(size),3));
-    geo.instanceCount=roots.length/4;
-    const u=world.shared;
-    const mat=new T.ShaderMaterial({
-      transparent:true,depthWrite:false,
-      uniforms:{uVapor:{value:vaporNoise()},uTime:u.uTime,uNight:u.uNight,uSnow:u.uSnow,
-        uHorizon:u.uTermHorizon,uWind:u.uWind,uMist:u.uMist,uClipWater:u.uClipWater,
-        uDivePass:u.uDivePass,uLinearHDR:u.uLinearHDR,uFlash:u.uFlash},
-      vertexShader:`
-        attribute vec4 bank;
-        attribute vec3 extent;
-        uniform float uTime,uWind,uDivePass;
-        varying vec4 mistUV;
-        varying float coverage;
-        void main(){
-          vec3 center=bank.xyz;
-          float phase=bank.w, layer=extent.z;
-          float t=uTime*(.065+layer*.016);
-          center.xz+=vec2(1.0,.42)*sin(t+phase)*(.91+layer*.95)*(.84+.39*uWind);
-          center.y+=sin(t*.87+phase*2.7)*extent.y*.083;
-          float d=distance(center,cameraPosition);
-          float gate=smoothstep(3.6+layer*3.2,10.0+layer*7.2,d);
-          gate*=1.0-smoothstep(29.0+layer*22.0,46.0+layer*32.0,d);
-          gate*=1.0-uDivePass;
-          if(gate<.002){gl_Position=vec4(2.,2.,2.,1.);return;}
-          vec3 right=vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x);
-          vec3 P=center+right*position.x*extent.x;
-          P.y+=position.y*extent.y;
-          mistUV=vec4(position.xy*2.,phase,layer);
-          coverage=gate*smoothstep(-.03,.41,center.y)*(.117+.033*layer);
-          coverage*=mix(.67,1.,smoothstep(.4,2.7,cameraPosition.y));
-          gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
-        }`,
-      fragmentShader:`
-        uniform sampler2D uVapor;
-        uniform vec3 uHorizon;
-        uniform float uMist,uTime,uNight,uSnow,uLinearHDR,uClipWater,uFlash;
-        varying vec4 mistUV;
-        varying float coverage;
-        void main(){
-          vec2 q=mistUV.xy;
-          float phase=mistUV.z;
-          vec2 drift=vec2(-uTime*.012, uTime*.0037);
-          vec2 uv=q*vec2(.88,.43)+phase;
-          float roll=texture2D(uVapor,uv*.69+drift).r;
-          q.y+=.61*(roll-.5)+.09*sin(4.1*q.x+phase+.13*uTime);
-          float fine=texture2D(uVapor,uv*vec2(1.61,1.49)+drift*1.84+roll*.19).r;
-          float edge=1.-smoothstep(.19,.99,abs(q.x));
-          edge*=1.-smoothstep(.64,1.,abs(mistUV.y));
-          float density=exp(-6.4*q.y*q.y)*(.24+.76*smoothstep(.14,.74,.48*roll+.52*fine));
-          float strand=q.y+.33-.29*fine;
-          density+=.39*exp(-52.*strand*strand)*smoothstep(.29,.8,roll);
-          float alpha=coverage*edge*density*(.34+.82*smoothstep(.04,.58,uMist));
-          if(alpha<.002)discard;
-          vec3 day=mix(vec3(.96,.965,.889),uHorizon,.26);
-          day=mix(day,vec3(.845,.918,.982),uSnow*.69);
-          vec3 col=mix(day,vec3(.32,.49,.615),smoothstep(.19,.97,uNight));
-          col+=vec3(.58,.72,.89)*uFlash*.35;
-          if(uLinearHDR>.5)col=pow(max(col,vec3(.0001)),vec3(2.2));
-          gl_FragColor=vec4(col,alpha*(1.-.53*uClipWater)*(1.-.36*uNight));
-        }`
-    });
-    const inst=new T.Mesh(geo,mat);
-    inst.name='汀烟 · 江上三重薄岚';inst.frustumCulled=false;
-    inst.renderOrder=4;
-    world.scene.add(inst);
-  };
-})(window.SiShi,window.THREE);
-
-
-</script>
-  <script>
 /**
  * 9.0 博物馆级《绘真·妙笔千山》×《千里江山图》纯二维青绿山水重彩材质与着色器体系 (miaobiMaterials.js)
  *
@@ -9270,6 +9120,29 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
       return farMask*(0.245+mist*0.30)*veil;
     }
   `;
+  // 月下远景。中景仅略收色，山雾从 32 米外起，近景与水下无额外染色。
+  SiShi.moonAirGLSL = `
+    vec3 moonDistance(vec3 col,vec3 p,float d,float night,float t,float weather,float snow){
+      if(night<=.44 || d<=18. || p.y<-.02)return col;
+      float moon=smoothstep(.44,.91,night);
+      float farBank=smoothstep(32.,76.,d);
+      float depth=smoothstep(18.,49.,d);
+      float light=dot(col,vec3(.25,.65,.10));
+      float keep=moon*(1.-.9*smoothstep(.34,.72,light));
+      col=mix(col,vec3(light),(.073*depth+.226*farBank)*keep);
+      if(farBank<=0.)return col;
+      vec2 q=vec2(dot(p.xz,vec2(.11,.057)),dot(p.xz,vec2(-.061,.085)));
+      float wind=sin(q.x-t*.074+.63*sin(q.y+t*.05));
+      float eddy=cos(1.3*q.y+wind*.86-t*.047);
+      float y=p.y-6.7-2.43*wind-1.52*eddy;
+      float basin=1.-smoothstep(3.,24.,p.y-1.8*wind);
+      float cloud=exp(-.084*y*y)*(.59+.32*eddy+.09*wind);
+      float rise=exp(-.154*abs(y-8.-2.1*eddy))*smoothstep(-.62,.85,wind);
+      vec3 moonlight=mix(vec3(.29,.409,.528),vec3(.46,.565,.68),.46*snow+.29*cloud);
+      float alpha=farBank*(.098+.153*basin+.249*cloud+.132*rise)*(.76+.42*weather);
+      return mix(col,moonlight,alpha*keep);
+    }
+  `;
   const seasonalLight = [
     'uniform vec3 uTermSky, uTermHorizon, uTermLake, uTermGrove, uTermLight;',
     'uniform vec2 uTermSun;',
@@ -9401,7 +9274,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '       + texture2D(tex, p.xy * scale).rgb * w.z;',
         '}',
 
-        SiShi.airGLSL,
+        SiShi.moonAirGLSL,
         'void main() {',
         '  if (uClipWater > 0.5 && vWorldPos.y < -0.06) discard;',
         SiShi.river.bed,
@@ -9763,7 +9636,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float drifting = valleyVeil(vWorldPos,dist,uTime,uMist);',
         '  vec3 cloudInk = mix(vec3(0.975,0.936,0.82),vec3(0.39,0.55,0.68),uNight);',
         '  col = mix(col,mix(cloudInk,aerialFog,0.24),drifting*(1.0-aerial*0.57));',
-        '  col = distanceMist(col,vWorldPos,dist,.88);',
+        '  col = moonDistance(col,vWorldPos,dist,uNight,uTime,uMist,uSnow);',
         '  if (uLinearHDR > 0.5) col = pow(max(col, vec3(0.0001)), vec3(2.2));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}'
@@ -10091,9 +9964,6 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  return vec3(edge, cid, sqrt(md));',
         '}',
 
-        'uniform float uMist;',
-        'uniform float uClipWater;',
-        SiShi.airGLSL,
         'void main() {',
         '  vec2 p = vWorldPos.xz;',
         '  vec3 V = normalize(cameraPosition - vWorldPos);',
@@ -10609,7 +10479,6 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  vec3 waterFogCol = uFogColor + mix(uSunColor, vec3(1.0, 0.76, 0.52), 0.42) * pow(max(vDotL, 0.0001), 3.2) * 0.34 * (1.0 - uNight * 0.76) * clamp(uGodRayInt, 0.25, 1.35);',
         '  float fogF = clamp(1.0 - exp(-distCam * uFogDensity * 0.84), 0.0, 0.92);',
         '  col = mix(col, waterFogCol, fogF * (1.0 - paintedWater * 0.64));',
-        '  col = distanceMist(col,vWorldPos,distCam,.42*(1.0-portalGlass));',
         '  if (uLinearHDR > 0.5) col = pow(max(col, vec3(0.0001)), vec3(2.2));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}'
@@ -10665,7 +10534,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         'varying vec2 vUv;',
         'varying vec3 vWorldPos, vWorldNormal, vInstColor;',
         'uniform float uMist;',
-        SiShi.airGLSL,
+        SiShi.moonAirGLSL,
         'void main() {',
         '  if (uClipWater > 0.5 && vWorldPos.y < -0.06) discard;',
         '  vec3 N = normalize(vWorldNormal);',
@@ -10769,7 +10638,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float vDotL = max(dot(viewDir, L), 0.0);',
         '  vec3 archFogCol = uFogColor + mix(uSunColor, vec3(1.0, 0.76, 0.52), 0.42) * pow(max(vDotL, 0.0001), 3.2) * 0.30 * (1.0 - uNight * 0.76) * clamp(uGodRayInt, 0.25, 1.35);',
         '  col = mix(col, archFogCol, clamp(1.0 - exp(-dist * uFogDensity * 0.84), 0.0, 0.92));',
-        '  col = distanceMist(col,vWorldPos,dist,1.0-.67*uLanternEmissive);',
+        '  col = moonDistance(col,vWorldPos,dist,uNight,uTime,uMist,uSnow);',
         '  if (uLinearHDR > 0.5) col = pow(max(col, vec3(0.0001)), vec3(2.2));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}'
@@ -10916,7 +10785,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '}',
 
         'uniform float uMist;',
-        SiShi.airGLSL,
+        SiShi.moonAirGLSL,
         'void main() {',
         '  if (uClipWater > 0.5 && vWorldPos.y < -0.06) discard;',
         '  vec2 uv = vUv * uMapRepeat + uMapOffset;',
@@ -11204,7 +11073,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float vDotL = max(dot(viewDir, L), 0.0);',
         '  vec3 fogCol = uFogColor + mix(uSunColor, vec3(1.0, 0.76, 0.52), 0.42) * pow(max(vDotL, 0.0001), 3.2) * 0.30 * (1.0 - uNight * 0.76) * clamp(uGodRayInt, 0.25, 1.35);',
         '  col = mix(col, fogCol, clamp(1.0 - exp(-max(dist - 4.0, 0.0) * uFogDensity * 0.72), 0.0, 0.92));',
-        '  col = distanceMist(col,vWorldPos,dist,1.0-.68*uIsBoat);',
+        '  col = moonDistance(col,vWorldPos,dist,uNight,uTime,uMist,uSnow);',
         '  if(cameraPosition.y<.12 && uClipWater<.5 && vWorldPos.y<.18){',
         '    float wetEye=1.0-smoothstep(-.26,.12,cameraPosition.y);',
         '    float waves=sin(dot(vWorldPos.xz,vec2(4.1,1.24))+uTime*.87+sin(vWorldPos.z*3.31-uTime*.43));',
@@ -11434,7 +11303,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         'varying vec2 vUv;',
         'varying vec3 vWorldPos, vWorldNormal, vInstColor;',
         'uniform float uMist;',
-        SiShi.airGLSL,
+        SiShi.moonAirGLSL,
         'void main() {',
         '  if (uClipWater > 0.5 && vWorldPos.y < -0.06) discard;',
         '  vec4 texel = texture2D(uMap, vUv);',
@@ -11519,7 +11388,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float vDotL = max(dot(viewDir, L), 0.0);',
         '  vec3 leafFogCol = uFogColor + mix(uSunColor, vec3(1.0, 0.76, 0.52), 0.42) * pow(max(vDotL, 0.0001), 3.2) * 0.30 * (1.0 - uNight * 0.76) * clamp(uGodRayInt, 0.25, 1.35);',
         '  col = mix(col, leafFogCol, clamp(1.0 - exp(-dist * uFogDensity * 0.84), 0.0, 0.92));',
-        '  col = distanceMist(col,vWorldPos,dist,1.0);',
+        '  col = moonDistance(col,vWorldPos,dist,uNight,uTime,uMist,uSnow);',
         '  if (uLinearHDR > 0.5) col = pow(max(col, vec3(0.0001)), vec3(2.2));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}'
@@ -13883,6 +13752,141 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
 
 </script>
   <script>
+/* 山际行云：只绘制有边界的云头与游丝，沿用 v9.6 的山水色彩。 */
+(function(S,T){
+  'use strict';
+  // 可平铺的纤维与云絮细节，纹理仅在初始化时构造一次。
+  function vaporNoise(){
+    const n=128, r=S.mulberry32(9716), pixels=new Uint8Array(n*n*4);
+    const field=new Float32Array(n*n);
+    for(let period=4;period<=64;period*=2){
+      const data=Float32Array.from({length:period*period},r);
+      const sample=(x,y)=>data[(y%period)*period+x%period];
+      const blend=(a,b,t)=>a+(b-a)*t*t*(3-2*t);
+      const gain=.48*Math.pow(4/period,.82);
+      for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+        const a=x*period/n,b=y*period/n,i=Math.floor(a),j=Math.floor(b);
+        field[y*n+x]+=gain*blend(blend(sample(i,j),sample(i+1,j),a-i),
+          blend(sample(i,j+1),sample(i+1,j+1),a-i),b-j);
+      }
+    }
+    for(let i=0;i<n*n;i++){
+      const v=Math.min(255,Math.max(0,128+360*(field[i]-.52)));
+      pixels[4*i]=pixels[4*i+1]=pixels[4*i+2]=v;pixels[4*i+3]=255;
+    }
+    const map=new T.DataTexture(pixels,n,n,T.RGBAFormat);
+    map.wrapS=map.wrapT=T.RepeatWrapping;map.magFilter=T.LinearFilter;
+    map.minFilter=T.LinearMipmapLinearFilter;map.generateMipmaps=true;map.needsUpdate=true;
+    return map;
+  }
+
+  S.installDriftingClouds=function(world){
+    const geo=new T.InstancedBufferGeometry(),quad=new T.PlaneGeometry(1,1);
+    geo.index=quad.index;
+    geo.setAttribute('position',quad.attributes.position);
+    const centers=[],form=[],random=S.mulberry32(9841);
+    // 云群分散在河谷两侧，山体深度自然切去被遮挡的部分。
+    for(const [count,high] of [[46,0],[23,1]]){
+      for(let i=0;i<count;i++){
+        const t=(i+random()*.66)/count;
+        const p=world.pathCurve.getPointAt(t),a=world.pathCurve.getTangentAt(t);
+        const off=(i%2?1:-1)*(high?26+random()*22:9+random()*17);
+        const h=high?15+random()*8:6.8+random()*5.8;
+        const w=(high?32:19)*(1+random()*.57);
+        centers.push(p.x-a.z*off,h,p.z+a.x*off,random()*23);
+        form.push(w,w*(.128+random()*.074),high,.77+random()*.33);
+      }
+    }
+    geo.setAttribute('cloudCenter',new T.InstancedBufferAttribute(new Float32Array(centers),4));
+    geo.setAttribute('cloudForm',new T.InstancedBufferAttribute(new Float32Array(form),4));
+    geo.instanceCount=centers.length/4;
+    const u=world.shared;
+    const mat=new T.ShaderMaterial({
+      depthWrite:false,transparent:true,
+      uniforms:{
+        uFiber:{value:vaporNoise()},uTime:u.uTime,uNight:u.uNight,uRain:u.uRain,
+        uHorizon:u.uTermHorizon,uDivePass:u.uDivePass,
+        uLinearHDR:u.uLinearHDR,uClipWater:u.uClipWater,uFlash:u.uFlash
+      },
+      vertexShader:`
+        attribute vec4 cloudCenter,cloudForm;
+        uniform float uTime,uDivePass,uNight;
+        varying vec4 silk;
+        varying float fade;
+        void main(){
+          float seed=cloudCenter.w, high=cloudForm.z;
+          float age=fract(seed+uTime*(.010+.003*high)*cloudForm.w);
+          vec3 center=cloudCenter.xyz;
+          vec2 wind=vec2(.897,.442);
+          center.xz+=wind*(age-.5)*(28.+high*13.);
+          center.y+=.47*sin(seed*4.2+.124*uTime);
+          float d=distance(cameraPosition,center);
+          fade=smoothstep(13.+6.*high,25.+13.*high,d)*(1.-smoothstep(59.+high*28.,86.+high*39.,d));
+          fade*=smoothstep(.0,.15,age)*(1.-smoothstep(.84,1.,age))*(1.-uDivePass);
+          if(fade<.002){gl_Position=vec4(2.,2.,2.,1.);return;}
+          vec3 right=normalize(vec3(viewMatrix[0].x,0.,viewMatrix[2].x));
+          vec3 p=center+right*cloudForm.x*position.x;
+          p.y+=position.y*cloudForm.y;
+          // 云头朝向固定，环绕时不在正侧向突然翻转。
+          float flip=mod(floor(seed*2.),2.)<1.?-1.:1.;
+          float moon=smoothstep(.44,.91,uNight);
+          float farMask=smoothstep(35.,68.,d);
+          fade*=mix(1.,smoothstep(18.,29.,d)*mix(.52,1.24,farMask),moon);
+          silk=vec4(position.x*2.*flip,position.y*2.,seed,high);
+          gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+        }`,
+      fragmentShader:`
+        uniform sampler2D uFiber;
+        uniform float uTime,uNight,uRain,uFlash,uLinearHDR,uClipWater;
+        uniform vec3 uHorizon;
+        varying vec4 silk;
+        varying float fade;
+        float plume(vec2 p,vec2 center,vec2 width){
+          vec2 v=(p-center)/width;
+          return exp(-dot(v,v));
+        }
+        void main(){
+          float x=silk.x, y=silk.y, seed=silk.z;
+          float t=uTime+seed*9.;
+          vec2 weave=silk.xy*vec2(.63,.44)+seed;
+          float vapor=texture2D(uFiber,weave+vec2(-.012*t,.002*t)).r;
+          float thread=texture2D(uFiber,2.44*weave+vec2(-.021*t,.004*t)+.14*vapor).r;
+          float w=.068*sin(5.4*x+seed+.14*t)+.034*sin(11.*x+seed-.175*t);
+          float h=y-w-.28*(vapor-.52)-.09*(thread-.5);
+          vec2 p=vec2(x,h);
+          float peak=.24+.1*sin(1.25*seed+.13*t);
+          float head=plume(p,vec2(peak,.09),vec2(.216,.286));
+          head+=.39*plume(p,vec2(peak-.114,.218+.07*sin(seed)),vec2(.126,.154));
+          head+=.69*plume(p,vec2(peak+.226,-.045),vec2(.167,.148));
+          head+=.68*plume(p,vec2(peak-.217,-.017),vec2(.227,.154));
+          float train=plume(p,vec2(-.20,-.105),vec2(.565,.084));
+          float strand=plume(p,vec2(-.21,-.257+.085*sin(5.*x+.13*t)),vec2(.38,.035));
+          strand+=.66*plume(p,vec2(-.46,.02+.11*sin(x*4.+seed+.087*t)),vec2(.32,.04));
+          float cloud=head*(.65+.45*vapor+.23*thread)+train*(.46+.35*thread);
+          float alpha=.265*cloud+.24*smoothstep(.28,.91,cloud)+.38*strand*(.24+vapor);
+          float taper=(1.-smoothstep(.75,1.,abs(x)))*(1.-smoothstep(.62,.96,abs(y)));
+          alpha=min(.82,alpha)*fade*taper*(1.-.57*uClipWater)*(1.-.22*uRain);
+          if(alpha<.002)discard;
+          float crown=smoothstep(-.165,.23,h+.12*(thread-.5));
+          vec3 under=mix(vec3(.733,.842,.863),uHorizon,.42);
+          vec3 col=mix(under,vec3(1.02,.997,.914),.31+.69*crown);
+          float dusk=1.-smoothstep(.0,.37,abs(.42-uNight));
+          col=mix(col,vec3(1.0,.77,.58),dusk*.48);
+          col=mix(col,mix(vec3(.27,.43,.59),vec3(.55,.69,.84),crown),smoothstep(.36,.93,uNight));
+          col+=vec3(.84,.88,1.)*uFlash*.46;
+          if(uLinearHDR>.5)col=pow(max(col,vec3(.0001)),vec3(2.2));
+          gl_FragColor=vec4(col,alpha*(.81-.32*uNight));
+        }`
+    });
+    const mesh=new T.Mesh(geo,mat);
+    mesh.name='山际行云';mesh.frustumCulled=false;
+    world.scene.add(mesh);
+  };
+})(window.SiShi,window.THREE);
+
+
+</script>
+  <script>
 /**
  * 6.0 离线精装版 · 蜿蜒山水长卷地形、镜水翻转转场机关与 4 核心 GLB 装配 (gardenWorld.js)
  *
@@ -14266,6 +14270,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
     this._buildTerracedFarmlands();
     this._buildShorelineBanks();
     this._buildValleyMistClouds();
+    SiShi.installDriftingClouds(this);
     this._buildWaterwayArchitectures();
     this._buildTransitionLandmarks();
     this._finalizeFoundationStoneMesh();
@@ -15747,6 +15752,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  cloudTint = mix(cloudTint, nightTint, smoothstep(0.38, 0.95, nightW));',
         '  vec3 col = mix(texel.rgb,vec3(0.93,0.975,0.96),wisp/max(body+wisp,0.001))*cloudTint;',
         '  float dist = length(cameraPosition - vWorldPos);',
+        '  alpha *= mix(1.0,smoothstep(18.0,32.0,dist),smoothstep(.44,.91,uNight));',
         '  float fogF = clamp(1.0 - exp(-dist * uFogDensity * 0.42), 0.0, 0.60);',
         '  col = mix(col, uFogColor, fogF * 0.52);',
         '  if (uLinearHDR > 0.5) col = pow(max(col, vec3(0.0001)), vec3(2.2));',
@@ -15804,7 +15810,6 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
     inst.instanceMatrix.needsUpdate = true;
     this._mistCloudInst = inst;
     this.mistCloudInst = inst;
-    SiShi.installRiverMist(this);
     this.scene.add(inst);
   };
 
@@ -20758,7 +20763,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         varying vec2 vTree;
         varying vec3 vP;
         ${S.valleyVeilGLSL}
-        ${S.airGLSL}
+        ${S.moonAirGLSL}
         void main(){
           if(vP.y<(uClipWater>0.5?-0.06:-0.025))discard;
           float d=vTree.y, tile=vTree.x, t=vUvInfo.z, seed=vUvInfo.w;
@@ -20800,7 +20805,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
           float mistFoot=1.0-smoothstep(3.0,22.0,vP.y);
           float mistLoad=0.58*haze+depth*(0.175+0.20*mistFoot)+veil;
           col=mix(col,air,clamp(mistLoad,0.0,0.89));
-          col=distanceMist(col,vP,d,.83);
+          col=moonDistance(col,vP,d,uNight,uTime,uMist,uSnow);
           if(uLinearHDR>0.5)col=pow(max(col,vec3(0.0001)),vec3(2.2));
           gl_FragColor=vec4(col,1.0);
         }`
