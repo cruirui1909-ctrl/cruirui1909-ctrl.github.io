@@ -1449,6 +1449,18 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
 }
 @media(min-width:751px) and (max-height:540px){#hxReading{width:min(730px,87vw)}}
 
+#btnDive[aria-pressed="true"] #diveArrow{transform:translateY(36px) scaleY(-1)}
+@media(max-width:860px){
+  .organ-dock .organ-dock-label,.organ-dock .organ-dock-sep{display:none}
+  .organ-dock .organ-dock-inner{padding:3px 4px;gap:3px}
+  .organ-dock .organ-seal-btn{padding:0 5px;gap:2px}
+}
+@media(max-width:449px){
+  .organ-dock .organ-seal-btn .organ-ico,.organ-dock #btnDive svg{display:none}
+  .organ-dock .organ-seal-btn{padding:0 4px;font-size:10.5px;letter-spacing:0}
+  .organ-dock .organ-txt{letter-spacing:0}
+}
+
 </style>
 </head>
 <body data-season="spring" data-night="false">
@@ -1664,7 +1676,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
       <span>画舫轻滑入画，即将停驻「镜水灵枢」前 · 点击 3D 机关玉牌或下方「画境机关」瞬变乾坤 · 按 Space / 滚轮随时行舟</span>
     </div>
 
-    <!-- 底部「画境机关」4 印钮微条（悬置航程栏正上方，与小地图/题跋/航程栏零重叠） -->
+    <!-- 底部「画境机关」5 印钮微条（悬置航程栏正上方，与小地图/题跋/航程栏零重叠） -->
     <div id="organDock" class="organ-dock ui-fade" role="toolbar" aria-label="画境机关">
       <div class="organ-dock-inner">
         <span class="organ-dock-label" aria-hidden="true">画境机关</span>
@@ -1684,6 +1696,13 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         <button id="btnOrganLantern" class="organ-seal-btn" type="button" title="从船舷放飞 3 盏发光莲花河灯，点亮全湾灯阁与萤火 (快捷键 L)" aria-pressed="false">
           <span class="organ-ico" aria-hidden="true">🪷</span>
           <span class="organ-txt">放灯唤灵</span>
+        </button>
+        <button id="btnDive" class="organ-seal-btn" type="button" aria-pressed="false" aria-keyshortcuts="u" title="潜入水下或浮出水面（U） · 全景下向下拖动可自由潜入">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 7 Q5 4 8 7 T14 7 T21 7 M2 11 Q5 8 8 11 T14 11 T21 11"/>
+            <path id="diveArrow" d="M8 16 L12 20 L16 16"/>
+          </svg>
+          <span id="diveLabel">潜入水下</span>
         </button>
       </div>
     </div>
@@ -6724,6 +6743,288 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
 
 </script>
   <script>
+/* 近水波列和水下生态。以米和秒为单位，水面、船身、花灯共用相位。 */
+(function(S,T){
+  'use strict';
+  const step=.16;
+  // 角度、波长、振幅、初相。有限水深的重力波色散关系。
+  const spectrum=[[.48,6.3,.047,0],[2.07,3.65,.029,1.8],[-.36,2.16,.019,4.1],[1.18,1.31,.011,2.2],[-2.5,.83,.005,3.68]]
+    .map(([a,l,h,p])=>{
+      const k=2*Math.PI/l;
+      return [k*Math.cos(a),k*Math.sin(a),Math.sqrt(9.81*k*Math.tanh(3*k)),h,p];
+    });
+  const waves=spectrum.map(([kx,kz,w,h,p])=>
+    'swell(p,vec2('+kx.toFixed(7)+','+kz.toFixed(7)+'),'+w.toFixed(7)+','+h.toFixed(6)+','+p.toFixed(6)+',sea);').join('\n');
+  const waveGLSL=[
+    'void swell(vec2 p, vec2 k, float omega, float a, float phase, inout vec3 sea){',
+    '  float f=dot(k,p)-omega*uTime+phase;',
+    '  float s=sin(f), c=cos(f);',
+    '  sea+=a*vec3(s-0.085*(1.0-2.0*s*s), k*c*(1.0+0.34*s));',
+    '}',
+    'vec3 waveField(vec2 p){vec3 sea=vec3(0.0);',waves,
+    '  return sea*(0.68+uWind*.88+uRain*.18);',
+    '}'
+  ].join('\n');
+  function height(u,x,z){
+    let h=0;
+    for(let i=0;i<spectrum.length;i++){
+      const a=spectrum[i],s=Math.sin(a[0]*x+a[1]*z-a[2]*u.uTime.value+a[4]);
+      h+=a[3]*(s-.085*(1-2*s*s));
+    }
+    const mirror=Math.max(u.uMirrorClarity.value,.92*u.uFlipProgress.value,.98*u.uFlipMirrorInvert.value);
+    let ice=u.uIce.value;
+    if(u.uIceWaveRadius.value>=0){
+      const origin=u.uIceWaveOrigin.value;
+      const k=Math.max(0,Math.min(1,(u.uIceWaveRadius.value+1.5-Math.hypot(x-origin.x,z-origin.y))/6.5));
+      const f=k*k*(3-2*k);
+      ice=u.uIceWaveMode.value>0?Math.max(ice,f):ice*(1-f);
+    }
+    return h*(.68+u.uWind.value*.88+u.uRain.value*.18)*(1-ice)*(1-.86*mirror);
+  }
+  function grid(){
+    // 远处逐渐展开，同一索引网格贯通近景至天边。始终使用 16 位索引。
+    const n=96, g=new T.PlaneGeometry(2*n,2*n,2*n,2*n);
+    const v=g.attributes.position;
+    const axis=t=>t*step+Math.sign(t)*345*Math.pow(Math.max(0,Math.abs(t)-66)/30,3.5);
+    for(let i=0;i<v.count;i++)v.setXYZ(i,axis(v.getX(i)),0,-axis(v.getY(i)));
+    g.computeBoundingSphere();
+    return g;
+  }
+  function attachSurface(mesh,u){
+    // 拾取只迭代眼射线与波面的交点，省去逐个遍历网格三角形。
+    mesh.raycast=function(rc,out){
+      const a=rc.ray.origin,d=rc.ray.direction;
+      if(Math.abs(d.y)<.0004)return;
+      let t=-a.y/d.y;
+      for(let i=0;i<3;i++)t=(height(u,a.x+t*d.x,a.z+t*d.z)-a.y)/d.y;
+      if(t>=rc.near&&t<=Math.min(360,rc.far))out.push({object:mesh,distance:t,point:rc.ray.at(t,new T.Vector3())});
+    };
+  }
+  const submerged=[
+    'vec3 waterMist(vec3 dir){',
+    ' float up=smoothstep(-.57,.82,dir.y);',
+    ' return mix(vec3(.036,.19,.24),vec3(.36,.76,.7),up)*mix(1.0,.38,uNight)*mix(1.0,.8,uIce);',
+    '}',
+    'vec3 inWater(vec3 paint,vec3 pos){',
+    ' vec3 delta=pos-cameraPosition;',
+    ' float dist=max(.001,length(delta));',
+    ' vec3 tau=exp(-vec3(.25,.115,.085)*dist);',
+    ' return mix(waterMist(delta/dist),paint,tau);',
+    '}',
+    'float poolCaustics(vec2 p){',
+    ' float t=uTime*.47;',
+    ' p+=.30*sin(2.45*p.yx+t)+.14*cos(3.4*p+1.73*t);',
+    ' vec2 a=p*3.7+.4*sin(5.8*p.yx-1.7*t);',
+    ' float d=sin(a.x+t)+.8*sin(a.y-.71*t)+.74*cos(dot(a,vec2(.63,.76))+t*.93);',
+    ' return exp(-5.6*abs(d))+.38*exp(-9.0*abs(d+.32));',
+    '}'
+  ].join('\n');
+  const bed=[
+    'if(vWorldPos.y<-.13 && cameraPosition.y<.3){',
+    '  vec2 p=vWorldPos.xz;',
+    '  float grain=mNoise(p*92.0);',
+    '  float patches=mNoise(p*1.26)*.7+.3*mNoise(p*8.2);',
+    '  float sand=.5+.5*sin(dot(p,vec2(5.8,14.2))+patches*6.4+sin(p.x*1.3));',
+    '  vec3 stone=mix(vec3(.13,.31,.265),vec3(.67,.65,.43),patches+.09*sand+.105*(grain-.5));',
+    '  float pool=poolCaustics(p+uSunDir.xz*vWorldPos.y*.51);',
+    '  float sun=(.35+.65*max(0.0,normalize(vWorldNormal).y))*(1.0-.64*uNight-.22*uIce);',
+    '  vec3 col=stone*vec3(.68,.94,.91)*sun+vec3(.62,.93,.74)*pool*sun*.29;',
+    '  col=mix(col,inWater(col,vWorldPos),.72);',
+    '  if(uLinearHDR>.5)col=pow(max(col,vec3(.0001)),vec3(2.2));',
+    '  gl_FragColor=vec4(col,1.0);return;',
+    '}'
+  ].join('\n');
+  const underside=[
+    'if(!gl_FrontFacing || (uDivePass>.5 && cameraPosition.y<-.22)){',
+    '  vec3 incident=-V;',
+    '  vec3 normal=-N;',
+    '  float facing=clamp(dot(V,normal),0.0,1.0);',
+    '  float transmitted=1.0-1.333*1.333*(1.0-facing*facing);',
+    '  vec3 through=refract(incident,normal,1.333);',
+    '  vec3 bounce=reflect(incident,normal);',
+    '  float path=3.0/max(.14,-bounce.y);',
+    '  vec2 sand=p+bounce.xz*path;',
+    '  float bands=poolCaustics(sand+uSunDir.xz*1.6);',
+    '  vec3 reflected=mix(waterMist(bounce),vec3(.21,.46,.38)+vec3(.21,.32,.20)*bands,exp(-.21*path)*(1.0-.8*uNight));',
+    '  reflected+=vec3(.045,.094,.074)*smoothstep(-.52,.15,bounce.y)*(1.0-.7*uNight);',
+    '  vec3 sky=mix(uSkyHorizon,uSkyTop,clamp(through.y,0.0,1.0));',
+    '  if(uDivePass>.5 && transmitted>0.0){',
+    '    vec4 pr=uReflectMatrix*vec4(vWorldPos+through*24.0,1.0);',
+    '    vec2 uv=pr.xy/max(pr.w,.001);',
+    '    vec3 air=texture2D(uReflectMap,clamp(uv,.002,.998)).rgb;',
+    '    if(uLinearHDR>.5)air=pow(max(air,vec3(.0001)),vec3(1.0/2.2));',
+    '    float edge=max(abs(uv.x-.5),abs(uv.y-.5));',
+    '    sky=mix(sky,air,(1.0-smoothstep(.41,.5,edge))*step(.01,pr.w));',
+    '  }',
+    '  float aperture=smoothstep(.0,.085,transmitted);',
+    '  vec3 col=mix(reflected,sky*vec3(.8,.98,.98),aperture*.95);',
+    '  col=mix(col,vec3(.45,.66,.73)*(.74+.24*n2.x+.17*bands)*(1.0-.56*uNight),effIce*.88);',
+    '  col+=vec3(.74,.94,.80)*(.092*bands*(1.0-aperture)+.52*wakeFoam+.11*rainRimGlint)*(1.0-.74*uNight);',
+    '  col+=uSunColor*pow(max(dot(through,L),.0001),70.0)*aperture*(1.0-uNight)*.65;',
+    '  for(int i=0;i<4;i++){',
+    '    vec4 light=uWishLights[i];',
+    '    col+=vec3(1.0,.54,.17)*light.w*exp(-length(light.xz-p)*1.72);',
+    '  }',
+    '  col=inWater(col,vWorldPos);',
+    '  if(uLinearHDR>.5)col=pow(max(col,vec3(.0001)),vec3(2.2));',
+    '  gl_FragColor=vec4(col,1.0);return;',
+    '}'
+  ].join('\n');
+  // 同一绘制内由远至近叠加光程薄层。使用深度测试遮蔽，不依赖 WebGL 深度纹理扩展。
+  function haze(u){
+    const layers=new T.SphereGeometry(1,24,14),v=layers.attributes.position;
+    const coords=[],idx=[],density=[];
+    for(const radius of [13,11.7,10.6,9.6,8.8,8,7.4,6.9,6.4,5.9,5.4,4.9,4.4,3.9,3.4,2.9,2.4,1.9,1.4]){
+      const base=coords.length/3;
+      for(let i=0;i<v.count;i++){
+        coords.push(v.getX(i)*radius,v.getY(i)*radius,v.getZ(i)*radius);
+        density.push(radius>12?1:radius>=8?.41:radius>=6?.17:.042);
+      }
+      for(const i of layers.index.array)idx.push(base+i);
+    }
+    layers.dispose();
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(coords,3));
+    g.setAttribute('density',new T.Float32BufferAttribute(density,1));g.setIndex(idx);
+    const veil=new T.Mesh(g,new T.ShaderMaterial({
+      uniforms:u,transparent:true,side:T.BackSide,depthWrite:false,
+      vertexShader:[
+        'attribute float density; varying vec3 ray; varying float opacity;',
+        'void main(){ray=position;opacity=density;',
+        'gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.0);}'
+      ].join('\n'),
+      fragmentShader:[
+        'uniform float uTime,uNight,uLinearHDR,uIce,uClipWater;',
+        'uniform vec3 uSunDir; varying vec3 ray; varying float opacity;',
+        submerged,
+        'void main(){if(uClipWater>.5)discard;',
+        ' vec3 dir=normalize(ray);vec3 p=cameraPosition+ray;',
+        ' float wet=1.0-smoothstep(-.04,.08,p.y);',
+        ' float l=dot(normalize(uSunDir),dir);',
+        ' vec2 uv=p.xz-p.y*uSunDir.xz;',
+        ' float rays=sin(dot(uv,vec2(1.73,1.14))+.43*uTime+sin(uv.x*2.4-.32*uTime));',
+        ' rays=.6*max(.0,rays)+.4*max(.0,cos(uv.y*4.3+uv.x*3.56+.31*uTime));',
+        ' vec3 col=waterMist(dir)+vec3(.34,.40,.22)*rays*(1.0-uNight)*(.24+.48*max(0.0,l));',
+        ' if(uLinearHDR>.5)col=pow(max(col,vec3(.0001)),vec3(2.2));',
+        ' gl_FragColor=vec4(col,opacity*wet*(1.0-smoothstep(-.38,.03,cameraPosition.y)));}'
+      ].join('\n')
+    }));
+    veil.renderOrder=1;veil.frustumCulled=false;return veil;
+  }
+  // 水草分布在沿途固定坐标，随水流弯曲。用同一份几何在一次绘制内完成。
+  function meadow(world,u){
+    const pos=[],aux=[],indices=[],r=S.mulberry32(9623);
+    for(const site of world._splineSamples){
+      if(r()<.12)continue;
+      const side=r()<.5?-1:1;
+      const offset=(1.1+r()*5.6)*side;
+      const x=site.x+site.nx*offset,z=site.z+site.nz*offset;
+      for(let i=0;i<16;i++){
+        const a=r()*6.28,radius=r()*.54;
+        const px=x+Math.cos(a)*radius,pz=z+Math.sin(a)*radius;
+        const base=world.getTerrainHeight(px,pz)-.12;
+        if(base>-.92)continue;
+        const h=Math.min(-base-.37,(.54+r()*1.46)*(1.14-radius));
+        const w=.02+r()*.058,c=r(),idx=pos.length/3;
+        for(let j=0;j<5;j++){
+          const f=j/4,bend=f*f*(.23+radius)*h;
+          for(const sign of [-1,1]){
+            const d=sign*w*(1-f*f);
+            pos.push(px+Math.cos(a)*bend-d*Math.sin(a),base+f*h,pz+Math.sin(a)*bend+d*Math.cos(a));
+            aux.push(f,c,sign);
+          }
+          if(j){const k=idx+j*2;indices.push(k-2,k-1,k,k,k-1,k+1)}
+        }
+      }
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('strand',new T.Float32BufferAttribute(aux,3));g.setIndex(indices);
+    return new T.Mesh(g,new T.ShaderMaterial({
+      side:T.DoubleSide,uniforms:u,
+      vertexShader:[
+        'attribute vec3 strand;varying vec3 herb,worldPoint;uniform float uTime;',
+        'void main(){herb=strand;worldPoint=position;',
+        ' worldPoint.xz+=strand.x*strand.x*vec2(.21+.16*sin(position.z*1.7+uTime*1.7),.12*cos(position.x*2.0-uTime*1.2));',
+        ' gl_Position=projectionMatrix*viewMatrix*vec4(worldPoint,1.0);}'
+      ].join('\n'),
+      fragmentShader:[
+        'uniform float uTime,uNight,uLinearHDR,uIce,uClipWater;varying vec3 herb,worldPoint;',
+        submerged,
+        'void main(){if(uClipWater>.5)discard;',
+        ' vec3 col=mix(vec3(.016,.14,.135),mix(vec3(.15,.51,.33),vec3(.77,.83,.34),herb.y),herb.x);',
+        ' col*=.64+.17*herb.z+.4*poolCaustics(worldPoint.xz)+.18*exp(-19.0*abs(herb.z));',
+        ' col=inWater(col*(1.0-.65*uNight),worldPoint);',
+        ' if(uLinearHDR>.5)col=pow(max(col,vec3(.0001)),vec3(2.2));',
+        ' gl_FragColor=vec4(col,1.0);}'
+      ].join('\n')
+    }));
+  }
+  function plankton(u){
+    const g=new T.BufferGeometry(),points=[],r=S.mulberry32(8371);
+    for(let i=0;i<660;i++)points.push(r()*18,r()*3,r()*18);
+    g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+    const dust=new T.Points(g,new T.ShaderMaterial({
+      uniforms:u,transparent:true,depthWrite:false,
+      vertexShader:[
+        'uniform float uTime;varying float light;',
+        'void main(){vec3 p=position;',
+        ' p.xz=mod(p.xz-cameraPosition.xz+vec2(.076*uTime,.067*sin(uTime+p.x)),18.0)-9.0+cameraPosition.xz;',
+        ' p.y=mod(p.y+.047*uTime,2.85)-2.93;',
+        ' float d=distance(cameraPosition,p);',
+        ' light=(1.0-smoothstep(3.0,8.6,d))*smoothstep(.29,.98,d)*smoothstep(.0,.3,-p.y)*(.61+.32*sin(uTime*1.4+position.z));',
+        ' gl_PointSize=clamp(7.2/max(.15,d),1.2,6.0);',
+        ' gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0);}'
+      ].join('\n'),
+      fragmentShader:[
+        'varying float light;uniform float uLinearHDR,uClipWater,uNight;',
+        'void main(){if(uClipWater>.5)discard;',
+        ' vec3 col=vec3(.83,.98,.78)*(1.0-.33*uNight);',
+        ' if(uLinearHDR>.5)col=pow(max(col,vec3(.0001)),vec3(2.2));',
+        ' gl_FragColor=vec4(col,light*(1.0-smoothstep(.08,.49,length(gl_PointCoord-.5)))*.69);}'
+      ].join('\n')
+    }));
+    dust.frustumCulled=false;dust.renderOrder=5;
+    return dust;
+  }
+  function install(world,nature,u){
+    const container=new T.Group();world.scene.add(container);
+    let shoal;
+    const dummy=new T.Object3D();
+    function update(cam,pos,t){
+      container.visible=cam.y<.2;
+      if(!container.visible)return;
+      // 潜水时才创建；鱼身复用原来的鳍、鳞片、尾摆和实例属性。
+      if(!shoal){
+        const koi=nature.koiMeshInst;
+        shoal=new T.InstancedMesh(koi.geometry,koi.material,12);
+        shoal.frustumCulled=false;shoal.renderOrder=3;
+        container.add(meadow(world,u),shoal,plankton(u),haze(u));
+      }
+      // 以沿途弧长固定鱼群栖息地，距镜头足够远才换组。
+      const sites=world._splineSamples,group=Math.round(pos*3),stride=sites.length/72;
+      for(let i=0;i<12;i++){
+        const j=group+Math.floor(i/4)-1,seed=(j%72+72)%72;
+        const a=sites[Math.round(seed*stride)%sites.length];
+        const phase=seed*2.41+(i%4)*.78+t*.34;
+        const along=2.55*Math.cos(phase)+(i%2)*.48;
+        const across=1.6*Math.sin(phase)+.77*Math.sin((i%4)*3.62+seed);
+        const dx=-a.tx*2.55*Math.sin(phase)+a.nx*1.6*Math.cos(phase);
+        const dz=-a.tz*2.55*Math.sin(phase)+a.nz*1.6*Math.cos(phase);
+        dummy.position.set(a.x+along*a.tx+across*a.nx,-1.41+.38*Math.sin(t*.71+(i%4)*2.73)+.19*(i%4),a.z+along*a.tz+across*a.nz);
+        dummy.rotation.set(.07*Math.sin(phase*2),Math.atan2(dx,dz),.06*Math.cos(phase),'YXZ');
+        dummy.scale.setScalar((.55+.067*(i%4))*Math.min(1,Math.max(.01,(10-dummy.position.distanceTo(cam))*.38)));dummy.updateMatrix();shoal.setMatrixAt(4*(seed%3)+(i%4),dummy.matrix);
+      }
+      shoal.instanceMatrix.needsUpdate=true;
+    }
+    return {update,container};
+  }
+  S.river={step,grid,attachSurface,height,waveGLSL,submerged,bed,underside,install};
+})(window.SiShi,window.THREE);
+
+
+</script>
+  <script>
 /**
  * 9.0 博物馆级《绘真·妙笔千山》×《千里江山图》纯二维青绿山水重彩材质与着色器体系 (miaobiMaterials.js)
  *
@@ -6887,6 +7188,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
       uNight: { value: 0.0 },
       uLantern: { value: 0.4 },
       uFlash: { value: 0.0 },
+      uDivePass: { value: 0 },
       uWake: { value: 0 },
       uSailDir: { value: 1 },
       uTrail: { value: Array.from({length:9},()=>new THREE.Vector4(0,0,0,0)) },
@@ -8931,6 +9233,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         'varying vec3 vWorldPos, vWorldNormal;',
         'varying vec2 vRidge;',
 
+        SiShi.river.submerged,
         'float mHash21(vec2 p) {',
         '  p = fract(p * vec2(127.1, 311.7));',
         '  p += dot(p, p + 34.53);',
@@ -8950,6 +9253,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
 
         'void main() {',
         '  if (uClipWater > 0.5 && vWorldPos.y < -0.06) discard;',
+        SiShi.river.bed,
         '  vec3 geoN = normalize(vWorldNormal);',
         '  if (!gl_FrontFacing) geoN = -geoN;',
         '  vec3 V = normalize(cameraPosition - vWorldPos);',
@@ -9496,12 +9800,18 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
     const waterNorm = lib.waterNormalTex || FLAT_NORMAL_TEX;
 
     return new THREE.ShaderMaterial({
-      transparent: true,
+      transparent: false,
+      side: THREE.DoubleSide,
       uniforms: Object.assign({}, shared, {
         uWaterNormal: { value: waterNorm }
       }),
       vertexShader: [
-        'uniform float uTime, uWind, uIce, uMirrorClarity, uFlipProgress, uFlipMirrorInvert;',
+        'uniform float uTime, uWind, uIce, uMirrorClarity, uFlipProgress, uFlipMirrorInvert, uRain;',
+        'uniform float uRippleAge,uWake,uSailDir;',
+        'uniform vec2 uRippleCenter;',
+        'uniform vec4 uHullXZ;',
+        'varying vec2 vSeaSlope;',
+        SiShi.river.waveGLSL,
         'uniform float uIceWaveRadius, uIceWaveMode;',
         'uniform vec2 uWindGust, uIceWaveOrigin;',
         'varying vec3 vWorldPos;',
@@ -9515,14 +9825,23 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '    else if (uIceWaveMode < -0.5) localIce = localIce * (1.0 - wMaskV);',
         '  }',
         '  float mirrorFlat = clamp(max(uMirrorClarity, max(uFlipProgress * 0.92, uFlipMirrorInvert * 0.98)), 0.0, 1.0);',
-        '  float calm = (1.0 - localIce * 0.94) * (1.0 - mirrorFlat * 0.86);',
-        '  vec2 q = wp.xz + uWindGust * 0.14;',
-        '  float sp = 0.72 + uWind * 0.58;',
-        '  float w1 = sin(dot(q, vec2(0.84, 0.54)) * 0.42 + uTime * 1.18 * sp) * 0.032;',
-        '  float w2 = sin(dot(q, vec2(-0.46, 0.89)) * 0.68 - uTime * 1.46 * sp + 1.1) * 0.022;',
-        '  float w3 = sin(dot(q, vec2(0.66, -0.75)) * 1.18 + uTime * 1.92 * sp + 2.4) * 0.012;',
-        '  float w4 = sin(dot(q, vec2(-0.88, -0.47)) * 2.05 - uTime * 2.55 * sp + 0.7) * 0.007;',
-        '  wp.y += (w1 + w2 + w3 + w4) * (0.48 + uWind * 0.58) * calm;',
+        '  vec2 offset=wp.xz-uHullXZ.xy;',
+        '  float r=length(offset);',
+        '  float calm=(1.0-localIce)*(1.0-.86*mirrorFlat);',
+        '  vec3 sea=waveField(wp.xz);',
+        '  vSeaSlope=-sea.yz*calm;',
+        '  float lift=sea.x*(1.0-smoothstep(11.0,23.0,r));',
+        '  if(uRippleAge<4.5){',
+        '    float dx=length(wp.xz-uRippleCenter)-uRippleAge*6.2;',
+        '    lift+=.041*cos(dx*4.6)*exp(-1.05*abs(dx)-uRippleAge*.76);',
+        '  }',
+        '  if(uWake>.001 && r<10.0){',
+        '    float back=2.98-dot(offset,uHullXZ.zw)*uSailDir;',
+        '    float flank=abs(dot(offset,vec2(-uHullXZ.w,uHullXZ.z)));',
+        '    float x=flank-.58*sqrt(max(.0,back))-.065*back;',
+        '    lift+=uWake*.092*cos(7.4*x)*exp(-abs(x)*2.8)*smoothstep(-.1,.54,back)*(1.0-smoothstep(3.4,8.8,back));',
+        '  }',
+        '  wp.y+=lift*calm;',
         '  vWorldPos = wp.xyz;',
         '  gl_Position = projectionMatrix * viewMatrix * wp;',
         '}'
@@ -9532,7 +9851,8 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         'uniform sampler2D uWaterNormal, uReflectMap;',
         'uniform mat4 uReflectMatrix;',
         'uniform vec4 uHullXZ;',
-        'uniform float uWake, uSailDir;',
+        'uniform float uWake, uSailDir, uDivePass;',
+        'varying vec2 vSeaSlope;',
         'uniform vec4 uTrail[9];',
         'uniform float uHasReflectMap, uGodRayInt, uLinearHDR, uLanternMood;',
         'uniform float uTime, uWind, uIce, uRain, uNight, uFlash, uFogDensity, uRippleAge, uBoatLightInt, uWarmLightInt, uSunInt;',
@@ -9543,6 +9863,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         'uniform vec4 uWishLights[4];',
         'varying vec3 vWorldPos;',
 
+        SiShi.river.submerged,
         'float hash21(vec2 p) {',
         '  p = fract(p * vec2(127.1, 311.7));',
         '  p += dot(p, p + 34.5);',
@@ -9623,6 +9944,9 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  vec3 V = normalize(cameraPosition - vWorldPos);',
         '  vec3 L = normalize(uSunDir);',
         '  float distCam = length(cameraPosition - vWorldPos);',
+        // 镜头贴水时留出镜罩空间，避免几厘米内的三角形填满画面。
+        '  float port=.46*(1.0-smoothstep(.06,.29,abs(cameraPosition.y)));',
+        '  if(distCam<port)discard;',
         '  float camDist = length(uCameraPos - vWorldPos);',
         '  float distFade1 = 1.0 - smoothstep(14.0, 52.0, camDist);',
         '  float distFade2 = 1.0 - smoothstep(18.0, 72.0, camDist);',
@@ -9679,22 +10003,13 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float nearFade = 1.0 - smoothstep(8.0, 78.0, distCam);',
         '  float midFade  = 1.0 - smoothstep(18.0, 135.0, distCam);',
         '  vec2 gustOff = uWindGust * 0.015;',
-        '  float tWave = uTime * (0.74 + uWind * 0.48);',
-
-        '  vec2 d1 = vec2(0.84, 0.54);',
-        '  vec2 d2 = vec2(-0.46, 0.89);',
-        '  vec2 d3 = vec2(0.66, -0.75);',
-        '  vec2 d4 = vec2(-0.88, -0.47);',
-        '  float ph1 = dot(p, d1) * 0.54 + tWave * 1.28 + sin(dot(p, d2) * 0.24) * 0.45;',
-        '  float ph2 = dot(p, d2) * 0.90 - tWave * 1.72 + cos(dot(p, d1) * 0.30) * 0.35;',
-        '  float ph3 = dot(p, d3) * 1.68 + tWave * 2.30;',
-        '  float ph4 = dot(p, d4) * 3.10 - tWave * 3.10;',
-
-        '  vec2 analyticGrad = d1 * (cos(ph1) + 0.20 * sin(2.0 * ph1)) * 0.064',
-        '                    + d2 * (cos(ph2) + 0.18 * sin(2.0 * ph2)) * 0.052',
-        '                    + d3 * cos(ph3) * (0.038 * midFade * (0.18 + 0.82 * distFade2))',
-        '                    + d4 * cos(ph4) * (0.026 * nearFade * distFade1);',
-
+        '  float ph1=dot(p,vec2(.881,.461))-3.12*uTime;',
+        '  float ph2=dot(p,vec2(-.824,1.51))-4.1*uTime+1.8;',
+        '  vec2 capA=vec2(.61,.79);',
+        '  vec2 capB=vec2(-.92,.392);',
+        '  vec2 analyticGrad = -.035*capA*cos(dot(p,capA)*11.7-uTime*10.71)',
+        '                     -.026*capB*cos(dot(p,capB)*17.3-uTime*13.02);',
+        '  analyticGrad*=nearFade*(.22+uWind*.8+uRain*.4);',
         '  vec3 n1 = texture2D(uWaterNormal, p * 0.048 + vec2(uTime * 0.018 * sp,  uTime * 0.012 * sp) + gustOff).xyz * 2.0 - 1.0;',
         '  vec3 n2 = texture2D(uWaterNormal, p * 0.128 + vec2(-uTime * 0.025 * sp, uTime * 0.019 * sp)).xyz * 2.0 - 1.0;',
         '  vec3 n3 = texture2D(uWaterNormal, p * 0.290 + vec2(uTime * 0.032 * sp, -uTime * 0.028 * sp)).xyz * 2.0 - 1.0;',
@@ -9705,7 +10020,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float slopeCalm = (1.0 - effIce * 0.88) * mix(1.0, 0.16, mirrorAmt) * mix(1.0, 0.24, portalGlass);',
         '  float slopeDistScale = mix(1.0, 0.28, distBroad);',
         '  vec2 texSlope = (n1.xy * 0.38 + n2.xy * n2Weight + n3.xy * n3Weight) * (0.28 + uWind * 0.24);',
-        '  vec2 slope = (texSlope + analyticGrad * (0.82 + uWind * 0.50)) * slopeCalm * slopeDistScale;',
+        '  vec2 slope = (vSeaSlope + (texSlope*.62+analyticGrad)*slopeCalm)*slopeDistScale;',
         '  slope += iceWaveGrad + flipWaveGrad;',
 
         // 花灯四周轻轻推开的细微同心波法线微扰
@@ -9789,6 +10104,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '    slope+=push*wakeSlope;',
         '  }',
         '  vec3 N = normalize(vec3(slope.x, 1.0, slope.y));',
+        SiShi.river.underside,
 
         // 三、《绘真·妙笔千山》清碧螺青玉镜水体（宝石般透亮二绿孔雀碧水 + 螺青深潭）
         '  float organicField = fbm2(p * 0.028 + vec2(uTime * 0.005, -uTime * 0.004));',
@@ -9834,8 +10150,9 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  if (uHasReflectMap > 0.5) {',
         '    vec4 reflProj = uReflectMatrix * vec4(vWorldPos, 1.0);',
         '    vec2 baseReflUv = reflProj.xy / max(0.0001, reflProj.w);',
-        '    float distortScale = mix(0.046, 0.014, mirrorAmt) * (1.0 - effIce * 0.76);',
-        '    vec2 reflDistort = vec2(slope.x * 1.72, slope.y * 0.88) * distortScale;',
+        '    float distortScale = mix(0.128, 0.022, mirrorAmt) * (1.0 - effIce * 0.76);',
+        '    vec2 screenSlope=(viewMatrix*vec4(slope.x,0.0,slope.y,0.0)).xz;',
+        '    vec2 reflDistort=vec2(-screenSlope.x*.74,screenSlope.y*1.32)*distortScale;',
         '    vec2 rUv = baseReflUv + reflDistort;',
         '    vec2 tapSpan = vec2(0.0013 + abs(slope.x) * 0.0048, 0.00082 + abs(slope.y) * 0.0023) * mix(1.0, 0.24, mirrorAmt);',
         '    vec2 uv0 = clamp(rUv, vec2(0.002), vec2(0.998));',
@@ -9854,8 +10171,8 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
 
         // 六、物理菲涅尔融合青绿玉镜水体与平面反射 + 细腻克制的工笔淡墨水纹细线
         '  float ndv = max(dot(N, V), 0.001);',
-        '  float fresnelPow = mix(4.0, 2.2, mirrorAmt);',
-        '  float fresnelBase = mix(0.065, 0.34, mirrorAmt) + portalGlass * 0.52;',
+        '  float fresnelPow = mix(5.0, 2.2, mirrorAmt);',
+        '  float fresnelBase = mix(0.0204, 0.34, mirrorAmt) + portalGlass * 0.52;',
         '  float fresnel = clamp(fresnelBase + (1.0 - fresnelBase) * pow(max(1.0 - ndv, 0.0001), fresnelPow), 0.05, 0.99);',
         '  float reflBlend = clamp(fresnel * mix(0.88, 0.98, mirrorAmt) + portalGlass * 0.28, 0.0, 0.99);',
         '  vec3 col = mix(bodyCol, reflCol * mix(1.0, 1.08, portalGlass), reflBlend);',
@@ -9872,7 +10189,8 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  vec3 inkReflect = mix(reflCol,vec3(imageLum),0.14) * vec3(0.94,0.995,0.98);',
         '  float inkDensity = (0.29+0.37*darkShape+0.10*horizonBand)*(0.89+0.11*mirrorAmt);',
         '  silkLake = mix(silkLake,inkReflect,inkDensity);',
-        '  col = mix(col,silkLake,0.88*paintedWater);',
+        '  col = mix(col,silkLake,(.46+.36*horizonBand)*paintedWater);',
+        '  col=mix(col,reflCol,smoothstep(.42,.94,fresnel)*.48*(1.0-portalGlass));',
         '',
         '  // 短横波纹沿世界水面起伏，远处先收细纹，避免亮点闪烁。',
         '  vec2 waveCoord = vec2(dot(p,vec2(0.82,-0.572)),dot(p,vec2(0.572,0.82)));',
@@ -9912,7 +10230,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float sparklePath = pow(max(ndh, 0.0001), 11.0) * distFade1;',
         '  float sparkle = (microSpec * 1.36 + pow(max(crossDot, 0.0001), 16.0) * sparklePath * 0.82 * sparkNearFade) * (1.0 - effIce * 0.88) * (1.0 - mirrorAmt * 0.36);',
         '  float sunSpecMul = mix(max(0.76, uSunInt * 0.90), 0.98, uNight) * (1.0 - effIce * 0.60) * mix(1.0, 0.72, duskMood);',
-        '  float sunSpecRaw = (specBroad + specSharp + sparkle) * sunSpecMul * (1.0 - 0.958 * paintedWater);',
+        '  float sunSpecRaw = (specBroad + specSharp + sparkle) * sunSpecMul * (1.0 - 0.79 * paintedWater);',
         '  col += specTint * (sunSpecRaw / (1.0 + sunSpecRaw * 0.35));',
 
         // 八、画舫船头暖灯与临水灯阁拉长琥珀水柱波光
@@ -10127,6 +10445,9 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  col *= vec3(1.0) - shade * vec3(1.0, 0.85, 0.67);',
         '  col += vec3(0.76, 0.88, 1.0) * uFlash * 0.48;',
 
+        '  float meniscus=(1.0-smoothstep(.0,.39,distCam-port))*(1.0-effIce);',
+        '  col=mix(col,mix(vec3(.08,.33,.32),vec3(.28,.61,.56),ndv)*(1.0-.68*uNight),meniscus*.73);',
+        '  col+=vec3(.66,.86,.78)*meniscus*exp(-7.5*abs(ndv-.12))*.29*(1.0-uNight);',
         // 远景米氏散射晨昏雾岚融合
         '  vec3 viewDir = normalize(vWorldPos - cameraPosition);',
         '  float vDotL = max(dot(viewDir, L), 0.0);',
@@ -10134,7 +10455,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float fogF = clamp(1.0 - exp(-distCam * uFogDensity * 0.84), 0.0, 0.92);',
         '  col = mix(col, waterFogCol, fogF * (1.0 - paintedWater * 0.64));',
         '  if (uLinearHDR > 0.5) col = pow(max(col, vec3(0.0001)), vec3(2.2));',
-        '  gl_FragColor = vec4(col, 0.97);',
+        '  gl_FragColor = vec4(col, 1.0);',
         '}'
       ].join('\n')
     });
@@ -10722,6 +11043,13 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float vDotL = max(dot(viewDir, L), 0.0);',
         '  vec3 fogCol = uFogColor + mix(uSunColor, vec3(1.0, 0.76, 0.52), 0.42) * pow(max(vDotL, 0.0001), 3.2) * 0.30 * (1.0 - uNight * 0.76) * clamp(uGodRayInt, 0.25, 1.35);',
         '  col = mix(col, fogCol, clamp(1.0 - exp(-max(dist - 4.0, 0.0) * uFogDensity * 0.72), 0.0, 0.92));',
+        '  if(cameraPosition.y<.12 && uClipWater<.5 && vWorldPos.y<.18){',
+        '    float wetEye=1.0-smoothstep(-.26,.12,cameraPosition.y);',
+        '    float waves=sin(dot(vWorldPos.xz,vec2(4.1,1.24))+uTime*.87+sin(vWorldPos.z*3.31-uTime*.43));',
+        '    vec3 paint=col*vec3(.72,1.01,.96)+vec3(.13,.29,.19)*exp(-5.1*abs(waves));',
+        '    vec3 mist=vec3(.11,.38,.37)*(1.0-.71*uNight);',
+        '    col=mix(col,mix(mist,paint,exp(-vec3(.32,.13,.11)*dist)),wetEye);',
+        '  }',
         '  if (uLinearHDR > 0.5) col = pow(max(col, vec3(0.0001)), vec3(2.2));',
         '  gl_FragColor = vec4(col, transparent_alpha_placeholder);',
         '}'
@@ -13889,12 +14217,12 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
     this.scene.add(skyMesh);
     this.interactables.push(skyMesh);
 
-    // 大尺度细分水面覆盖整个 S 形长卷河谷与外延雾境（72×64 细分仍 1 DC，让顶点波浪起伏灵动可见）
-    const waterGeo = new THREE.PlaneGeometry(460, 380, 72, 64);
-    waterGeo.rotateX(-Math.PI / 2);
+    // 船边高密度，远处逐步展开，水面的 CPU 拾取独立于细分数。
+    const waterGeo = SiShi.river.grid();
     this.waterMesh = new THREE.Mesh(waterGeo, SiShi.createMiaobiWaterMaterial(this.shared, this.textures));
     this.waterMesh.position.set(0, 0, 0);
     this.waterMesh.receiveShadow = true;
+    SiShi.river.attachSurface(this.waterMesh,this.shared);
     this.waterMesh.userData = { interact: 'water' };
     this.scene.add(this.waterMesh);
     this.interactables.push(this.waterMesh);
@@ -13968,7 +14296,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
       if (d <= chanHalfW) {
         // 河床中心严格低于 y=-0.9，保证水面零穿模露底
         const edge = Math.max(0, (d - (chanHalfW - 2.2)) / 2.2);
-        const bed = -1.42 + edge * edge * 0.40;
+        const bed = -3.37 + edge * edge * 1.23 + .19 * Math.sin(x*.52+z*.24) + .12 * Math.cos(z*.83-x*.26);
         heights[i] = bed;
         pos.setY(i, bed);
         continue;
@@ -13979,7 +14307,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         // 内湖低洼盆地 + 极少量靠岸浅滩过渡（主景飞瀑山峰与远峰由独立精细网格构建）
         const bankT = Math.max(0, Math.min(1, (d - chanHalfW) / 6.5));
         const lakeLip = Math.sin(bankT * Math.PI) * 0.22;
-        const h = -1.35 + lakeLip * 0.4 - bankT * 0.22;
+        const h = -2.21 + lakeLip * 0.4 - bankT * 0.59;
         heights[i] = Math.min(-0.98, h);
         pos.setY(i, heights[i]);
         continue;
@@ -18974,11 +19302,12 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
   /**
    * 相机防穿山/防入水/防贴崖安全夹紧（保持 y >= 0.65 且不穿入陡崖与主峰）
    */
-  GardenWorld.prototype.clampCameraToValley = function (camPos, boatPos) {
+  GardenWorld.prototype.clampCameraToValley = function (camPos, boatPos, freeWater) {
     if (!camPos) return camPos;
-    // 1. 保持高于水面与地形表面
+    // 1. 环绕时允许穿过水线，始终高于河床。
     const terrainY = this.getTerrainHeight(camPos.x, camPos.z);
-    const minY = Math.max(0.65, terrainY + 0.55);
+    const limit = freeWater ? -2.72 : .65;
+    const minY = Math.max(limit, terrainY + 0.55);
     if (camPos.y < minY) camPos.y = minY;
 
     // 2. 防止相机切入中央飞瀑主峰岩体
@@ -19007,8 +19336,8 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         camPos.x += (boatPos.x - camPos.x) * pull;
         camPos.z += (boatPos.z - camPos.z) * pull;
         const reY = this.getTerrainHeight(camPos.x, camPos.z);
-        if (camPos.y < Math.max(0.65, reY + 0.55)) {
-          camPos.y = Math.max(0.65, reY + 0.55);
+        if (camPos.y < Math.max(limit, reY + 0.55)) {
+          camPos.y = Math.max(limit, reY + 0.55);
         }
       }
     }
@@ -19150,8 +19479,8 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         const ll = this.lotusLanterns[i];
         const bob = Math.sin(time * 1.9 + ll.phase) * bobAmp;
         const lx = ll.baseX + Math.sin(time * 0.55 + ll.phase) * 0.22;
-        const ly = 0.055 + bob;
         const lz = ll.baseZ + Math.cos(time * 0.48 + ll.phase) * 0.18;
+        const ly = 0.055 + bob*.3 + SiShi.river.height(this.shared,lx,lz);
         dummy.position.set(lx, ly, lz);
         dummy.rotation.set(
           Math.sin(time * 1.4 + ll.phase) * 0.032,
@@ -19166,7 +19495,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         lb.coreInst.setMatrixAt(i, dummy.matrix);
 
         if (lb.rippleInst) {
-          dummy.position.set(lx, 0.025, lz);
+          dummy.position.set(lx, ly-.03, lz);
           dummy.rotation.set(0, ll.phase + time * 0.06, 0);
           dummy.scale.set(1.0, 1.0, 1.0);
           dummy.updateMatrix();
@@ -19288,7 +19617,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         const fadeOut = slot.age > (slot.maxAge - 4.0) ? Math.max(0.0, (slot.maxAge - slot.age) / 4.0) : 1.0;
         const sc = slot.scale * (0.56 + 0.44 * popEase) * (0.35 + 0.65 * fadeOut);
         const bob = Math.sin(time * 2.1 + slot.phase) * bobAmp * 1.15;
-        const ly = 0.055 + bob + plungeDy;
+        const ly = 0.055 + bob*.3 + plungeDy + SiShi.river.height(this.shared,slot.x,slot.z);
 
         dummy.position.set(slot.x, ly, slot.z);
         dummy.rotation.set(
@@ -19307,7 +19636,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         if (lb.rippleInst) {
           const splashRingBoost = Math.exp(-slot.age * 1.1);
           const rSc = sc * (1.06 + 0.56 * splashRingBoost);
-          dummy.position.set(slot.x, 0.025, slot.z);
+          dummy.position.set(slot.x, ly-.03-plungeDy, slot.z);
           dummy.rotation.set(0, slot.phase + time * 0.10, 0);
           dummy.scale.set(rSc, 1.0, rSc);
           dummy.updateMatrix();
@@ -22008,6 +22337,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
       side: THREE.DoubleSide,
       uniforms: {
         uTime: this.shared.uTime,
+        uNight: this.shared.uNight,
         uWaterColor: this.shared.uWaterColor,
         uWaterDeep: this.shared.uWaterDeep,
         uSunDir: this.shared.uSunDir,
@@ -22064,7 +22394,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         // 精确视线深度贴表（屏幕投影零偏移，确保在 y=0 alpha:0.97 水面下清晰可见，且仍被画舫/荷叶 y=0.055/山石正常遮挡）
         '  vec4 clipTrue = projectionMatrix * viewMatrix * wp;',
         '  float targetY = 0.048;',
-        '  if (wp.y < targetY && toCam.y > 0.02) {',
+        '  if (wp.y < targetY && toCam.y > 0.02 && cameraPosition.y>.12) {',
         '    float sinEl = max(0.10, toCam.y / max(0.001, distCam));',
         '    float tLift = min((targetY - wp.y) / sinEl, min(1.25, distCam * 0.22));',
         '    vec3 depthPos = wp.xyz + (toCam / max(0.001, distCam)) * tLift;',
@@ -22080,6 +22410,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         'varying vec3 vWorldPos, vWorldNormal, vLocalPos;',
         'varying vec2 vUvLocal;',
         'varying float vBodyT, vFinMask, vFinSide, vSeed, vDist;',
+        'uniform float uNight;',
         'float koiHash(vec2 p) {',
         '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);',
         '}',
@@ -22105,7 +22436,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  if (!gl_FrontFacing) N = -N;',
         '  vec3 V = normalize(cameraPosition - vWorldPos);',
         // 掠射角菲涅尔自然隐入水面反射，杜绝远水平线上浮出诡异鱼背
-        '  float viewGrazing = smoothstep(0.06, 0.24, V.y);',
+        '  float viewGrazing = mix(smoothstep(.06,.24,V.y),1.0,1.0-smoothstep(-.12,.03,cameraPosition.y));',
         '  if (viewGrazing < 0.01) discard;',
         '  vec3 L = normalize(uSunDir);',
         '  vec3 H = normalize(L + V);',
@@ -22182,13 +22513,19 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  float fogF = clamp(1.0 - exp(-vDist * uFogDensity * 0.78), 0.0, 0.85);',
         '  col = mix(col, uFogColor, fogF);',
         // 薄透鳍缘柔和半透 + 掠射角水波淡隐
+        '  float immersed = 1.0-smoothstep(-.18,.12,cameraPosition.y);',
+        '  if(immersed>0.0){',
+        '    vec3 fog=mix(vec3(.023,.175,.218),vec3(.31,.69,.63),smoothstep(-.57,.82,-V.y));',
+        '    vec3 filterColor=mix(fog,lit*vec3(.98,1.0,.91),exp(-vec3(.155,.105,.082)*vDist));',
+        '    col=mix(col,filterColor*(1.0-.62*uNight),immersed);',
+        '  }',
         '  float bodyAlpha = 0.88;',
         '  float finAlpha = mix(0.76, 0.24 + 0.20 * finRays, smoothstep(0.05, 0.95, vUvLocal.y));',
         '  float alpha = mix(bodyAlpha, finAlpha, smoothstep(0.05, 0.55, vFinMask)) * viewGrazing * (1.0 - fogF * 0.45);',
         '  if (uLinearHDR > 0.5) {',
         '    col = pow(max(col, vec3(0.0)), vec3(2.2));',
         '  }',
-        '  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));',
+        '  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94)*(1.0-immersed*smoothstep(7.0,12.0,vDist)));',
         '}'
       ].join('\n')
     });
@@ -22235,7 +22572,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
         '  vDist = distCam;',
         '  vec4 clipTrue = projectionMatrix * viewMatrix * wp;',
         '  float targetY = 0.036;',
-        '  if (wp.y < targetY && toCam.y > 0.02) {',
+        '  if (wp.y < targetY && toCam.y > 0.02 && cameraPosition.y>.12) {',
         '    float sinEl = max(0.10, toCam.y / max(0.001, distCam));',
         '    float tLift = min((targetY - wp.y) / sinEl, min(1.55, distCam * 0.25));',
         '    vec3 depthPos = wp.xyz + (toCam / max(0.001, distCam)) * tLift;',
@@ -24367,7 +24704,7 @@ body:has(#hx[open]) .stage .ui-fade,body:has(#hx[open]) .organ-beacon-layer,body
     const koiVis = !isFrozen;
     if (this.koiMeshInst && this.koiShadowInst) {
       this.koiMeshInst.visible = koiVis;
-      this.koiShadowInst.visible = koiVis;
+      this.koiShadowInst.visible = koiVis && camera.position.y>.08;
       if (koiVis) {
         const sunDir = this.shared.uSunDir.value;
         const sunDenom = Math.max(0.35, sunDir.y);
@@ -35846,6 +36183,9 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
     }
     const world = new SiShi.GardenWorld(scene, sharedUniforms, textures);
     const nature = new SiShi.GardenNature(scene, world, sharedUniforms);
+    const river = SiShi.river.install(world,nature,sharedUniforms);
+    const diveButton=document.getElementById('btnDive');
+    let submerged=false, waterline=0, diveToggle=false;
     const audio = new SiShi.AudioEngine();
 
     nature.onAutoThunder = function (strength) {
@@ -36386,7 +36726,7 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
       if (diff < -12) diff += 24;
       targetPos = currentPos + diff;
       targetYaw *= 0.25;
-      targetPitch = 0.03;
+      if(targetPitch>-.22)targetPitch = 0.03;
       return null;
     }
 
@@ -37094,7 +37434,7 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
     function updateOrganBeacons(w, h) {
       if (!dom.organBeaconLayer) return;
       const organs = Array.isArray(world.worldOrgans) ? world.worldOrgans : [];
-      const hideAll = document.body.classList.contains('zen-mode') || mirrorFlipAnim.active || organs.length === 0;
+      const hideAll = submerged || document.body.classList.contains('zen-mode') || mirrorFlipAnim.active || organs.length === 0;
 
       if (hideAll) {
         for (const key in beaconMap) {
@@ -37539,6 +37879,13 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
     });
 
     // -------------------- 控件绑定 --------------------
+    function toggleDive(){
+      const out=targetPitch<-.46;
+      if(camMode!=='follow')setCamModeValue('follow',false);
+      targetPitch=out ? .03:-.735;
+      showToast(out?'重回水面 · 清风入舟':'沉入碧水 · 左右环游，向下仰望，向上浮出');
+    }
+    diveButton.addEventListener('click',toggleDive);
     function toggleCamMode() {
       const next = camMode === 'follow' ? 'cockpit' : 'follow';
       setCamModeValue(next, false);
@@ -37671,6 +38018,8 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
       } else if (e.key === 'ArrowLeft') {
         const curIdx = Math.round(wrap24(targetPos)) % 24;
         sailToTerm((curIdx + 23) % 24, true);
+      } else if (k === 'u') {
+        if(!e.repeat)toggleDive();
       } else if (k === 'v') {
         toggleCamMode();
       } else if (k === 'm') {
@@ -37739,7 +38088,7 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
         dragStartY = e.clientY;
         const maxYaw = camMode === 'follow' ? Math.PI * 2.0 : 1.65;
         targetYaw = Math.max(-maxYaw, Math.min(maxYaw, targetYaw - dx * 0.0048));
-        targetPitch = Math.max(-0.32, Math.min(0.65, targetPitch - dy * 0.0036));
+        targetPitch = Math.max(camMode==='follow'?-1.13:-.32, Math.min(.65, targetPitch - dy * .0036));
         return;
       }
 
@@ -37846,6 +38195,8 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
           termName: st.term.name,
           reachName: st.reachName + ' · ' + st.reachTitle,
           camMode: camMode,
+          underwater: submerged, eyeHeight:camera.position.y,waterline:waterline,
+          bedY:world.getTerrainHeight(camera.position.x,camera.position.z),
           timeMode: modeId,
           zenMode: document.body.classList.contains('zen-mode'),
           isTouring: isTouring,
@@ -38273,16 +38624,22 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
       const velocity = (currentPos-beforeSail)/dt;
       const turn = lastHeading===null ? 0 : Math.atan2(Math.sin(boatYaw-lastHeading),Math.cos(boatYaw-lastHeading))/dt;
       lastHeading=boatYaw;
-      const wet = 1-clamp01(env.ice);
       wakeHistory(pose,velocity,dt,env.ice);
       const run=sharedUniforms.uWake.value;
       const bank=Math.max(-.045,Math.min(.045,turn*.13))*run;
       driftBank+=(bank-driftBank)*(1-Math.exp(-3.65*dt));
       const surge=Math.sin(t*2.83+pose.pos.x*.19+pose.pos.z*.24);
-      const bobY=Math.sin(t*1.85)*.042*(.35+.65*wet)+.022*run*surge;
+      const water=SiShi.river;
+      const gx=pose.pos.x,gz=pose.pos.z;
+      world.waterMesh.position.set(Math.round(gx/water.step)*water.step,0,Math.round(gz/water.step)*water.step);
+      const tx=Math.sin(boatYaw),tz=Math.cos(boatYaw);
+      const fore=water.height(sharedUniforms,gx+tx*1.96,gz+tz*1.96);
+      const aft=water.height(sharedUniforms,gx-tx*1.96,gz-tz*1.96);
+      const beam=water.height(sharedUniforms,gx+tz*.84,gz-tx*.84)-water.height(sharedUniforms,gx-tz*.84,gz+tx*.84);
+      const bobY=.25*(fore+aft)+.5*water.height(sharedUniforms,gx,gz)+.015*run*surge;
       sharedUniforms.uHullXZ.value.set(pose.pos.x,pose.pos.z,Math.sin(boatYaw),Math.cos(boatYaw));
-      const roll=Math.sin(t*1.35)*.022*(.3+.7*wet)+driftBank;
-      const pitch=Math.cos(t*1.65)*.014*(.3+.7*wet)-run*(.012+.008*surge)*sharedUniforms.uSailDir.value;
+      const roll=beam*.31+driftBank;
+      const pitch=(aft-fore)/3.92-run*(.012+.008*surge)*sharedUniforms.uSailDir.value;
 
       if (world.playerBoat) {
         world.playerBoat.position.set(pose.pos.x, bobY, pose.pos.z);
@@ -38295,7 +38652,15 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
       camModeBlend += (targetBlend - camModeBlend) * Math.min(1, dt * 5.2);
 
       userYaw += (targetYaw - userYaw) * Math.min(1, dt * 6.2);
-      userPitch += (targetPitch - userPitch) * Math.min(1, dt * 6.2);
+      const diving=Math.min(userPitch,targetPitch)<-.22;
+      const climb=(targetPitch-userPitch)*(1-Math.exp(-dt*(diving?4.1:6.2)));
+      userPitch+=diving?Math.max(-dt*.88,Math.min(dt*.88,climb)):climb;
+      if(diveToggle!==(targetPitch<-.46)){
+        diveToggle=!diveToggle;
+        diveButton.setAttribute('aria-pressed',String(diveToggle));
+        diveButton.classList.toggle('is-active',diveToggle);
+        document.getElementById('diveLabel').textContent=diveToggle?'浮出水面':'潜入水下';
+      }
       smoothPassiveYaw += (passiveYaw - smoothPassiveYaw) * Math.min(1, dt * 3.8);
       smoothPassivePitch += (passivePitch - smoothPassivePitch) * Math.min(1, dt * 3.8);
       pointerVelX *= 0.88;
@@ -38339,13 +38704,25 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
         boatCenter.z + pose.tangent.z * 2.05
       );
 
+      // 环绕下探时先靠拢河道，随后穿过波峰。继续下拖可仰望折射窗。
+      const depth=smoothstep01(clamp01((-userPitch-.205)/.518));
+      const gaze=smoothstep01(clamp01((-userPitch-.69)/.44));
+      if(depth>0){
+        const radius=orbitDist*Math.cos(orbitEl)-depth*2.92;
+        followCamPos.x=boatCenter.x+Math.sin(orbitYaw)*radius;
+        followCamPos.z=boatCenter.z+Math.cos(orbitYaw)*radius;
+        followCamPos.y=lerpNum(followCamPos.y,-1.59+breathBobY*.56,depth);
+        followLookTarget.x-=pose.tangent.x*depth*1.61;
+        followLookTarget.z-=pose.tangent.z*depth*1.61;
+        followLookTarget.y=lerpNum(followLookTarget.y,-1.35+8.8*gaze,depth);
+      }
       camera.position.copy(followCamPos).lerp(cockpitCamPos, camModeBlend);
       tmpTarget.copy(followLookTarget).lerp(cockpitLookTarget, camModeBlend);
 
       let totalRoll = breathRoll;
       let targetFov = BASE_FOV;
 
-      if (mirrorFlipAnim.active) {
+      if (mirrorFlipAnim.active && depth<.01) {
         // 《圆梦巨人》×《绘真·妙笔千山》真 3D 潜镜入水 · 出水见新天镜头运动（严禁 CSS scaleY 压扁画框！）
         const fp = clamp01(mirrorFlipAnim.elapsed / mirrorFlipAnim.duration);
         const baseCamY = camera.position.y;
@@ -38404,6 +38781,14 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
         }
       }
 
+      const waterOrbit=depth*(1-camModeBlend);
+      if(waterOrbit>0) {
+        camera.position.lerp(followCamPos,waterOrbit);
+        tmpTarget.lerp(followLookTarget,waterOrbit);
+        targetFov+=waterOrbit*12;
+      }
+      const near=waterOrbit>.12 ? .028:.20;
+      if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix()}
       if (Math.abs(targetFov - currentFov) > 0.02) {
         currentFov += (targetFov - currentFov) * Math.min(1, dt * 6.0);
         camera.fov = currentFov;
@@ -38412,9 +38797,12 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
 
       // 相机防穿模谷壁约束
       if (typeof world.clampCameraToValley === 'function') {
-        world.clampCameraToValley(camera.position, boatCenter);
+        world.clampCameraToValley(camera.position, boatCenter,waterOrbit>.14);
       }
-      camera.position.y = Math.max(0.42, camera.position.y);
+      waterline=water.height(sharedUniforms,camera.position.x,camera.position.z);
+      submerged=camera.position.y<waterline;
+      river.update(camera.position,state.pos,t);
+      sharedUniforms.uDivePass.value=submerged?1:0;
 
       camera.up.set(0, 1, 0);
       camera.lookAt(tmpTarget);
@@ -38484,8 +38872,17 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
       updateOrganBeacons(window.innerWidth, window.innerHeight);
       drawMiniMap(camera.position, lookVec, state.nearestIndex, env.night > 0.48);
 
-      // 5. 实时半分辨率平面水面倒影渲染通道（仅当 camera.position.y > 0.08）
-      if (camera.position.y > 0.08 && reflectRT) {
+      // 5. 水下复用反射目标绘制上半球，透过水面时用折射方向取样。
+      if (reflectRT) {
+        if(submerged){
+          reflectCamera.position.set(camera.position.x,.035,camera.position.z);
+          reflectCamera.fov=152;reflectCamera.aspect=1;
+          reflectCamera.near=.04;reflectCamera.far=camera.far;
+          reflectCamera.updateProjectionMatrix();
+          reflectCamera.up.set(0,0,-1);
+          reflectTarget.copy(reflectCamera.position);reflectTarget.y+=1;
+          reflectCamera.lookAt(reflectTarget);
+        }else{
         reflectCamera.position.set(camera.position.x, -camera.position.y, camera.position.z);
         reflectTarget.set(tmpTarget.x, -tmpTarget.y, tmpTarget.z);
         reflectCamera.fov = camera.fov;
@@ -38498,6 +38895,7 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
         if (Math.abs(totalRoll) > 0.0001) {
           reflectCamera.rotateZ(-totalRoll);
         }
+        }
         reflectCamera.updateMatrixWorld(true);
 
         sharedUniforms.uReflectMatrix.value
@@ -38507,6 +38905,7 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
 
         const prevShadowAuto = renderer.shadowMap ? renderer.shadowMap.autoUpdate : true;
         if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
+        river.container.visible=false;
         sharedUniforms.uClipWater.value = 1.0;
         sharedUniforms.uHasReflectMap.value = 0.0;
         renderer.clippingPlanes = reflectClipPlanes;
@@ -38553,6 +38952,7 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
 
         renderer.setRenderTarget(null);
         renderer.clippingPlanes = emptyClipPlanes;
+        river.container.visible=camera.position.y<.2;
         sharedUniforms.uClipWater.value = 0.0;
         if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevShadowAuto;
         if (typeof world.setReflectionPass === 'function') {
@@ -38565,7 +38965,7 @@ SiShi.bundle.receive("assets/models/cg_01_song_boat.glb",[1720,[[0,449556,4],[44
         }
 
         sharedUniforms.uReflectMap.value = reflectRT.texture;
-        sharedUniforms.uHasReflectMap.value = 1.0;
+        sharedUniforms.uHasReflectMap.value = submerged ? 0.0 : 1.0;
       } else {
         lastReflectCalls = 0;
         if (sharedUniforms.uHasReflectMap) sharedUniforms.uHasReflectMap.value = 0.0;
